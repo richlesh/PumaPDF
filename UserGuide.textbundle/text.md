@@ -176,6 +176,8 @@ pumapdf split report.pdf -e 1                 # one PDF per page
 pumapdf split report.pdf -r "1-3;4-"          # one PDF per range
 pumapdf extract report.pdf -p 5,1 -o out.pdf  # pages 5 and 1 into a new PDF
 pumapdf remove report.pdf -p 2 -o out.pdf     # without -o, the input is replaced
+pumapdf text report.pdf -p 1-3                # plain text in reading order
+pumapdf markdown report.pdf                   # report.textbundle next to the PDF
 ```
 
 Add `--password <password>` for an encrypted PDF. Run `pumapdf <command> --help` for every option.
@@ -185,6 +187,30 @@ Add `--password <password>` for an encrypted PDF. Run `pumapdf <command> --help`
 | macOS | `PumaPDF.app/Contents/Resources/bin/pumapdf`. To use it from any folder, link it onto your PATH, for example `ln -s /Applications/PumaPDF.app/Contents/Resources/bin/pumapdf /usr/local/bin/pumapdf`. |
 | Windows | Next to `pumapdf-gui.exe`. The installer can add it to PATH. |
 | Linux | `/usr/bin/pumapdf` (`.deb` and `.rpm`), or in the folder you unpacked the `.tar.gz` into |
+
+### Extracting Text and Markdown (command line)
+
+`pumapdf text` prints the text of the pages you choose (all by default) in reading order: top to bottom, left to right, with a two-column page read left column first. Pages are separated by a blank line.
+
+`pumapdf markdown` rebuilds the pages as Markdown and writes a TextBundle folder:
+
+```bash
+pumapdf markdown report.pdf                      # report.textbundle next to the PDF
+pumapdf markdown report.pdf -p 2-5 -o notes.textbundle
+pumapdf markdown report.pdf --overwrite          # replace an existing bundle
+pumapdf markdown report.pdf --stdout             # print it; images are left out
+```
+
+The bundle holds `text.md`, `info.json` and an `assets/` folder. What the converter does:
+
+- Text noticeably larger than the page's body text becomes a `#`, `##` or `###` heading.
+- Bold and italic words are marked, unless nearly the whole page is bold or italic.
+- Lines of one paragraph are joined, and a word hyphenated at the end of a line is rejoined.
+- Bullets (`•`, `-`, `*`) and numbers (`1.`, `1)`) become list items.
+- Page numbers and a header or footer that repeats on most pages are dropped.
+- Each image on a page is saved as `assets/page3-img1.png` and linked where it sits among the text.
+
+An existing bundle that has files in it is not touched unless you add `--overwrite`; that replaces `text.md`, `info.json` and `assets/` and leaves any other file in the folder. Scanned pages have no text to read, so they give no output until the OCR step of a later release.
 
 ---
 

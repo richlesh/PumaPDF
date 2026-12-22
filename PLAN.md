@@ -44,11 +44,19 @@ app icon is a placeholder.
 
 ### 2. Text extraction, selection, images to Markdown
 
-- Character boxes from PDFium (`PdfPageText::chars`) drive text selection
-  and Copy in the page view.
-- Export to `<name>.textbundle`: `text.md` with headings and paragraphs
+Engine and CLI done (`core/src/text.rs`, `markdown.rs`, `textbundle.rs`;
+`pumapdf text` and `pumapdf markdown`). Still to do: the GUI selection,
+Copy and search highlight, and the Export to Markdown menu item.
+
+- [x] Character boxes from PDFium (`PdfPageText::chars`) drive text
+  selection and Copy in the page view. Engine API: `Document::chars`,
+  `lines`, `text_in_rect`, `search`, with `Rect` in PDF points. Lines are in
+  reading order with two-column detection by a vertical gutter.
+- [x] Export to `<name>.textbundle`: `text.md` with headings and paragraphs
   rebuilt from font size, weight and line spacing; images saved to
-  `assets/` and linked in place; `info.json`.
+  `assets/` and linked in place; `info.json`. Lists, hyphenation and
+  repeated header/footer removal included. The converter produces typed
+  blocks (`BlockKind`), so stage 5 can add a table kind.
 - Optional LLM clean-up of the Markdown: fix line wraps and hyphenation,
   reading order in columns, headings and lists, and OCR of scanned pages
   (a page with no text layer is sent as an image). Uses the AIChat settings
