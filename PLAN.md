@@ -82,6 +82,11 @@ app icon is a placeholder.
 - Printing: a PumaPDF dialog (printer, pages, copies) that sends the PDF to
   the system (`lp` on macOS and Linux, a print verb or rendered pages on
   Windows).
+  - Done (engine and CLI): `core/src/print.rs` (`list_printers`, `print`,
+    `print_file`), `pumapdf printers` and `pumapdf print`. macOS/Linux use
+    `lpstat`/`lp` on a temporary PDF of the chosen pages; Windows renders
+    pages and draws them with GDI (compile-checked only, untested on
+    Windows). Still to do: the print dialog in the GUI.
 - Tables to Markdown: cluster text by position, use ruling lines from path
   objects, emit pipe tables; LLM fallback for borderless tables.
 - Formulas to Markdown: a vision model on a selected region, emitted as

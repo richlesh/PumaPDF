@@ -13,5 +13,17 @@ thiserror.workspace = true
 image.workspace = true
 pdfium-render.workspace = true
 
+[target.'cfg(not(windows))'.dependencies]
+tempfile.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
+
+# Windows printing: printer list and GDI output. Same version as the GUI's.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Storage_Xps",
+] }
