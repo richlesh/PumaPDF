@@ -23,6 +23,7 @@ pub mod stamp;
 pub mod tables;
 pub mod text;
 pub mod textbundle;
+pub mod view;
 
 pub use document::Document;
 pub use forms::{FieldKind, FieldValue, FormField};
@@ -30,6 +31,7 @@ pub use pages::{parse_page_ranges, split_every, PageRangeError};
 pub use stamp::TextStyle;
 pub use tables::Table;
 pub use text::{CharBox, Rect, TextLine, Word};
+pub use view::PageTransform;
 
 /// PumaPDF's errors.
 #[derive(Debug, thiserror::Error)]

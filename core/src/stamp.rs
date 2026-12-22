@@ -58,18 +58,28 @@ impl Document {
         let font = self.font_token(&style.font)?;
         let [r, g, b] = style.color;
         let step = style.size * style.line_spacing;
+        // Lines run down the page as displayed, and on a rotated page the
+        // text is turned back so it reads upright.
+        let t = self.page_transform(page)?;
+        let turns = t.quarter_turns();
+        let (vx, vy) = t.to_view(x, y);
         for (i, line) in text.lines().enumerate() {
             if line.is_empty() {
                 continue;
             }
+            let (lx, ly) = t.to_page(vx, vy + step * i as f32);
             let mut obj = p.objects_mut().create_text_object(
-                PdfPoints::new(x),
-                PdfPoints::new(y - step * i as f32),
+                PdfPoints::new(if turns == 0 { lx } else { 0.0 }),
+                PdfPoints::new(if turns == 0 { ly } else { 0.0 }),
                 line,
                 font,
                 PdfPoints::new(style.size),
             )?;
             obj.set_fill_color(PdfColor::new(r, g, b, 255))?;
+            if turns != 0 {
+                obj.rotate_counter_clockwise_degrees(90.0 * turns as f32)?;
+                obj.translate(PdfPoints::new(lx), PdfPoints::new(ly))?;
+            }
         }
         p.regenerate_content()?;
         Ok(())
@@ -88,14 +98,31 @@ impl Document {
             ));
         }
         let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
+        // On a rotated page the image is turned back so it shows upright.
+        let turns = self.page_transform(page)?.quarter_turns();
+        let (iw, ih) = if turns % 2 == 1 { (h, w) } else { (w, h) };
         let mut p = self.page(page)?;
         let mut obj = PdfPageImageObject::new_with_size(
             self.pdf(),
             &image,
-            PdfPoints::new(w),
-            PdfPoints::new(h),
+            PdfPoints::new(iw),
+            PdfPoints::new(ih),
         )?;
-        obj.translate(PdfPoints::new(rect.left), PdfPoints::new(rect.bottom))?;
+        if turns == 0 {
+            obj.translate(PdfPoints::new(rect.left), PdfPoints::new(rect.bottom))?;
+        } else {
+            obj.rotate_counter_clockwise_degrees(90.0 * turns as f32)?;
+            // Corners of the rotated image, to move its box onto `rect`.
+            let theta = (90.0 * turns as f32).to_radians();
+            let (sin, cos) = (theta.sin().round(), theta.cos().round());
+            let xs = [0.0, iw * cos, -ih * sin, iw * cos - ih * sin];
+            let ys = [0.0, iw * sin, ih * cos, iw * sin + ih * cos];
+            let min = |v: [f32; 4]| v.iter().copied().fold(f32::MAX, f32::min);
+            obj.translate(
+                PdfPoints::new(rect.left - min(xs)),
+                PdfPoints::new(rect.bottom - min(ys)),
+            )?;
+        }
         p.objects_mut().add_image_object(obj)?;
         p.regenerate_content()?;
         Ok(())
@@ -134,6 +161,64 @@ impl Document {
 mod tests {
     use super::*;
     use crate::document::testing::numbered_pdf;
+
+    #[test]
+    fn text_and_images_are_upright_on_rotated_pages() {
+        for turns in 0..4u8 {
+            let mut doc = crate::document::testing::pdf_with(vec![vec![]]);
+            doc.set_rotation(0, turns).unwrap();
+            let t = doc.page_transform(0).unwrap();
+            // Put the text 100 pt from the left and 150 pt from the top as shown.
+            let (x, y) = t.to_page(100.0, 150.0);
+            doc.add_text(
+                0,
+                x,
+                y,
+                "Hello world wide",
+                &TextStyle {
+                    size: 20.0,
+                    ..TextStyle::default()
+                },
+            )
+            .unwrap();
+            let chars: Vec<_> = doc
+                .chars(0)
+                .unwrap()
+                .into_iter()
+                .filter(|c| !c.ch.is_whitespace())
+                .collect();
+            let r = chars
+                .iter()
+                .map(|c| c.rect)
+                .reduce(|a, b| a.union(&b))
+                .unwrap();
+            let (vx, vy, w, h) = t.rect_to_view(r);
+            assert!(w > h * 4.0, "{turns}: reads across ({w} x {h})");
+            assert!(
+                (vx - 100.0).abs() < 4.0 && vy < 150.0 && vy > 125.0,
+                "{turns}: at {vx},{vy}"
+            );
+
+            // A 60 x 20 black image shown at view (300, 300).
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                6,
+                2,
+                image::Rgba([0, 0, 0, 255]),
+            ))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+            let rect = t.rect_from_view((300.0, 300.0), (360.0, 320.0));
+            doc.add_image(0, rect, &png.into_inner()).unwrap();
+            let img = doc.render(0, 1.0).unwrap();
+            assert_eq!(img.get_pixel(355, 310).0[0], 0, "{turns}: inside");
+            assert_eq!(
+                img.get_pixel(305, 330).0[0],
+                255,
+                "{turns}: below stays white"
+            );
+        }
+    }
 
     fn dark_pixels(
         img: &image::RgbaImage,
