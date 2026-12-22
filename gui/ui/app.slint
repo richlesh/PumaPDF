@@ -4,7 +4,7 @@
 import { Button, ScrollView, Palette, HorizontalBox, VerticalBox, ComboBox } from "std-widgets.slint";
 import { Theme, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
-import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog } from "dialogs.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog } from "dialogs.slint";
 export { FieldRow }
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
@@ -200,6 +200,11 @@ export component MainWindow inherits Window {
     in-out property <bool> redact-remove-images;
     in-out property <bool> redact-keep-metadata;
     in-out property <bool> show-result;
+    in-out property <bool> show-password;
+    in-out property <string> password-file;
+    in-out property <string> password-text;
+    in-out property <string> password-error;
+    callback password-ok();
     in-out property <string> result-title;
     in-out property <string> result-text;
     // AI settings rows
@@ -231,7 +236,7 @@ export component MainWindow inherits Window {
         || root.show-settings || root.show-unsaved || root.show-message
         || root.range-op != RangeOp.none || root.split-open
         || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
-        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result;
+        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password;
     out property <bool> dialog-open: root.modal;
 
     // On macOS, About and Settings go in the application menu (see
@@ -650,6 +655,15 @@ export component MainWindow inherits Window {
         keep-metadata <=> root.redact-keep-metadata;
         ok => { root.redact-ok(); }
         cancel => { root.show-redact-dialog = false; keys.focus(); }
+    }
+    if root.show-password: PasswordDialog {
+        file-name: root.password-file;
+        password <=> root.password-text;
+        error: root.password-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.password-ok(); }
+        cancel => { root.show-password = false; root.password-text = ""; keys.focus(); }
     }
     if root.show-result: TextResultDialog {
         title: root.result-title;

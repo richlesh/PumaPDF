@@ -74,6 +74,11 @@ pub struct Ctl {
     tools: tools::ToolState,
     /// Page space to displayed page, per page (handles `/Rotate`).
     transforms: Vec<pumapdf_core::PageTransform>,
+    /// The password of a protected document. It is held decrypted in memory
+    /// and encrypted again with this password when saved.
+    password: Option<String>,
+    /// A protected file waiting for its password.
+    password_path: Option<PathBuf>,
 }
 
 type Shared = Rc<RefCell<Ctl>>;
@@ -147,6 +152,7 @@ impl Ctl {
     fn load(&mut self, doc: Option<Document>, path: Option<PathBuf>) {
         self.doc = doc.map(|d| Arc::new(Mutex::new(d)));
         self.path = path;
+        self.password = None;
         self.dirty = false;
         self.selection.clear();
         self.anchor = 0;
@@ -440,7 +446,19 @@ impl Ctl {
         let Some(doc) = self.doc.clone() else {
             return false;
         };
-        let result = doc.lock().unwrap().save(&path);
+        let result = match &self.password {
+            None => doc.lock().unwrap().save(&path),
+            // Write the protected file again with its password.
+            Some(pw) => (|| -> anyhow::Result<()> {
+                let bytes = doc.lock().unwrap().to_bytes()?;
+                let locked = pumapdf_redact::protect::encrypt(&bytes, pw, "")?;
+                let tmp = path.with_extension("pdf.pumapdf-tmp");
+                std::fs::write(&tmp, locked)?;
+                std::fs::rename(&tmp, &path)?;
+                Ok(())
+            })()
+            .map_err(|e| pumapdf_core::Error::Io(std::io::Error::other(format!("{e:#}")))),
+        };
         match result {
             Ok(()) => {
                 self.remember_dir(&path);
@@ -495,18 +513,64 @@ pub fn open_path(c: &Shared, path: PathBuf) {
                 ctl.window().set_show_splash(true);
             }
         }
-        Err(e) => {
-            let msg = match e {
-                pumapdf_core::Error::Pdf(pdfium_err)
-                    if format!("{pdfium_err:?}").contains("Password") =>
-                {
-                    "This PDF is password protected. PumaPDF cannot open protected PDFs yet."
-                        .to_string()
-                }
-                e => e.to_string(),
-            };
-            ctl.show_message(&format!("Could not open {}", path.display()), &msg);
+        Err(e) if is_password_error(&e) => {
+            let w = ctl.window();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            ctl.password_path = Some(path);
+            w.set_password_file(name.into());
+            w.set_password_text(SharedString::new());
+            w.set_password_error(SharedString::new());
+            w.set_show_password(true);
         }
+        Err(e) => {
+            ctl.show_message(
+                &format!("Could not open {}", path.display()),
+                &e.to_string(),
+            );
+        }
+    }
+}
+
+fn is_password_error(e: &pumapdf_core::Error) -> bool {
+    matches!(e, pumapdf_core::Error::Pdf(p) if format!("{p:?}").contains("Password"))
+}
+
+/// Open the file waiting in the password dialog with the typed password.
+fn password_ok(c: &Shared) {
+    let mut ctl = c.borrow_mut();
+    let w = ctl.window();
+    let Some(path) = ctl.password_path.clone() else {
+        return;
+    };
+    let pw = w.get_password_text().to_string();
+    let opened = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            // Edit a decrypted copy; saving encrypts it again (see save_to).
+            pumapdf_redact::protect::decrypt(&bytes, &pw).map_err(|e| match e {
+                pumapdf_redact::Error::WrongPassword => "The password is not correct.".to_string(),
+                e => e.to_string(),
+            })
+        })
+        .and_then(|plain| Document::from_bytes(plain, None).map_err(|e| e.to_string()));
+    match opened {
+        Ok(doc) => {
+            w.set_show_password(false);
+            w.set_password_text(SharedString::new());
+            ctl.password_path = None;
+            ctl.remember_dir(&path);
+            ctl.load(Some(doc), Some(path));
+            ctl.password = Some(pw);
+            let n = ctl.page_count();
+            ctl.set_status(&format!(
+                "{n} page{}. Protected: saving keeps the password.",
+                if n == 1 { "" } else { "s" }
+            ));
+        }
+        Err(e) => w.set_password_error(e.into()),
     }
 }
 
@@ -843,6 +907,8 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         after_unsaved: None,
         tools: tools::ToolState::default(),
         transforms: Vec::new(),
+        password: None,
+        password_path: None,
     }));
     w.set_marks(c.borrow().tools.marks.clone().into());
     c.borrow().show_ai_settings();
@@ -1059,6 +1125,7 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
         }
     });
     on!(on_add_text_ok, |c| c.borrow_mut().add_text_ok());
+    on!(on_password_ok, |c| password_ok(c));
     on!(on_show_signatures, |c| {
         let ctl = c.borrow();
         ctl.refresh_signatures();
@@ -1660,6 +1727,42 @@ mod tests {
             (vx - 100.0).abs() < 4.0 && (vy - 100.0).abs() < 15.0,
             "at {vx},{vy}"
         );
+    }
+
+    #[test]
+    fn a_protected_pdf_asks_for_its_password_and_stays_protected_when_saved() {
+        let (w, c) = window();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locked.pdf");
+        let plain = numbered_pdf(3).to_bytes().unwrap();
+        std::fs::write(
+            &path,
+            pumapdf_redact::protect::encrypt(&plain, "tiger", "").unwrap(),
+        )
+        .unwrap();
+        open_path(&c, path.clone());
+        assert!(w.get_show_password());
+        assert!(!w.get_doc_loaded());
+        w.set_password_text("lion".into());
+        w.invoke_password_ok();
+        assert!(w.get_password_error().contains("not correct"));
+        w.set_password_text("tiger".into());
+        w.invoke_password_ok();
+        assert!(!w.get_show_password());
+        assert_eq!(w.get_page_count(), 3);
+        // Edit and save: the file still needs the password.
+        c.borrow_mut().remove_pages(&[0]).unwrap();
+        w.invoke_save();
+        assert!(!w.get_dirty());
+        assert!(Document::open(&path).is_err(), "still protected");
+        let reopened = Document::open_with_password(&path, Some("tiger")).unwrap();
+        assert_eq!(page_numbers(&reopened), vec![2, 3]);
+        // Forms and stamps work on the decrypted copy too.
+        w.invoke_tool_changed(Tool::AddText);
+        w.invoke_page_drag(0, 50.0, 50.0, 50.0, 50.0);
+        w.set_add_text_text("note".into());
+        w.invoke_add_text_ok();
+        assert!(w.get_dirty());
     }
 
     #[test]

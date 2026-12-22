@@ -524,3 +524,35 @@ export component TextResultDialog inherits DialogScrim {
         }
     }
 }
+
+// Asks for the password of a protected PDF.
+export component PasswordDialog inherits DialogScrim {
+    in property <string> file-name;
+    in-out property <string> password;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Password Required"; }
+        Text { text: "\"" + root.file-name + "\" is protected. Enter its password to open it."; color: Theme.text; wrap: word-wrap; }
+        pw := ClipField {
+            text <=> root.password;
+            password: true;
+            placeholder-text: "Password";
+            edit-op: root.edit-op;
+            edit-serial: root.edit-serial;
+            accepted => { root.ok(); }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Open"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+    init => { pw.focus(); }
+}
