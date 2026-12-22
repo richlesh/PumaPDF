@@ -1,0 +1,74 @@
+[package]
+name = "pumapdf-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Slint desktop frontend for PumaPDF"
+
+[[bin]]
+name = "pumapdf-gui"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+serde.workspace = true
+rfd.workspace = true
+slint = { version = "1.18", features = ["raw-window-handle-06"] }
+pumapdf-core.workspace = true
+glowingcat-rust-kit.workspace = true
+
+# macOS: put About and Settings in the application menu. Versions match
+# Slint 1.18's winit backend so there is one objc2 in the graph.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.2"
+objc2-foundation = { version = "0.2.2", features = ["NSString"] }
+objc2-app-kit = { version = "0.2.2", features = ["NSMenu", "NSMenuItem", "NSApplication", "NSResponder"] }
+
+# Windows: embed the .ico and version info into the executable.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[build-dependencies]
+glowingcat-rust-kit-build.workspace = true
+
+# Linux installers (cargo-deb / cargo-generate-rpm). PDFium is installed to
+# /usr/lib/pumapdf, where pumapdf-core looks for it.
+[package.metadata.deb]
+name = "pumapdf"
+section = "graphics"
+priority = "optional"
+depends = "libc6, libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libxkbcommon0, libgl1"
+assets = [
+    ["target/release/pumapdf-gui", "usr/bin/", "755"],
+    ["target/release/pumapdf", "usr/bin/", "755"],
+    ["../vendor/pdfium/current/lib/libpdfium.so", "usr/lib/pumapdf/", "644"],
+    ["../packaging/pumapdf.desktop", "usr/share/applications/", "644"],
+    ["src/resources/app_icon_256.png", "usr/share/icons/hicolor/256x256/apps/pumapdf.png", "644"],
+    ["../LICENSE", "usr/share/doc/pumapdf/copyright", "644"],
+    ["../THIRD_PARTY_NOTICES.md", "usr/share/doc/pumapdf/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "pumapdf"
+assets = [
+    { source = "target/release/pumapdf-gui", dest = "/usr/bin/pumapdf-gui", mode = "755" },
+    { source = "target/release/pumapdf", dest = "/usr/bin/pumapdf", mode = "755" },
+    { source = "../vendor/pdfium/current/lib/libpdfium.so", dest = "/usr/lib/pumapdf/libpdfium.so", mode = "644" },
+    { source = "../packaging/pumapdf.desktop", dest = "/usr/share/applications/pumapdf.desktop", mode = "644" },
+    { source = "src/resources/app_icon_256.png", dest = "/usr/share/icons/hicolor/256x256/apps/pumapdf.png", mode = "644" },
+    { source = "../LICENSE", dest = "/usr/share/doc/pumapdf/LICENSE", mode = "644", doc = true },
+    { source = "../THIRD_PARTY_NOTICES.md", dest = "/usr/share/doc/pumapdf/THIRD_PARTY_NOTICES.md", mode = "644", doc = true },
+]
+[package.metadata.generate-rpm.requires]
+fontconfig = "*"
+libX11 = "*"
+libxkbcommon = "*"
+mesa-libGL = "*"
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.18.1"
+tempfile.workspace = true

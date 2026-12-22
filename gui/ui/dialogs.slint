@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// PumaPDF's own dialogs, styled like the GlowingCatRustKit dialogs.
+
+import { Button, ComboBox, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { Theme, DialogScrim, ClipField } from "@glowingcat/theme.slint";
+
+component Card inherits Rectangle {
+    in property <length> card-width: 420px;
+    width: card-width;
+    height: col.preferred-height + 32px;
+    background: Theme.card-bg;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    col := VerticalBox {
+        alignment: start;
+        spacing: 8px;
+        padding: 16px;
+        @children
+    }
+}
+
+component Title inherits Text {
+    font-size: 18px;
+    font-weight: 700;
+    color: Theme.text;
+    horizontal-alignment: center;
+}
+
+component Hint inherits Text {
+    color: Theme.muted-text;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.text;
+    vertical-alignment: center;
+    min-width: 90px;
+}
+
+// Asks for a page range, and optionally one more value (such as the DPI).
+// Used by Export PNG, Remove Pages and Extract Pages.
+export component PageRangeDialog inherits DialogScrim {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> ok-text: "OK";
+    in property <int> page-count;
+    in-out property <string> pages;
+    // An optional second field; hidden when `extra-label` is empty.
+    in property <string> extra-label;
+    in-out property <string> extra;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: root.title; }
+        Hint { text: root.hint; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Pages"; }
+            pages-field := ClipField {
+                horizontal-stretch: 1;
+                text <=> root.pages;
+                placeholder-text: "e.g. 1-3,5,8- (1–" + root.page-count + ")";
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+                accepted => { root.ok(); }
+                accessible-role: text-input;
+                accessible-label: "Pages";
+            }
+        }
+        if root.extra-label != "": HorizontalBox {
+            padding: 0px;
+            Label { text: root.extra-label; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.extra;
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+                accepted => { root.ok(); }
+            }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: root.ok-text; primary: true; clicked => { root.ok(); } }
+        }
+    }
+    init => { pages-field.focus(); }
+}
+
+// Split: every N pages, or one file per range.
+export component SplitDialog inherits DialogScrim {
+    in property <int> page-count;
+    // 0 every N pages, 1 at ranges.
+    in-out property <int> mode;
+    in-out property <string> every: "1";
+    in-out property <string> ranges;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Split Document"; }
+        Hint { text: "Each part is saved as its own PDF in the folder you choose next. The open document is not changed."; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Split"; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["Every N pages", "At page ranges"];
+                current-index <=> root.mode;
+            }
+        }
+        if root.mode == 0: HorizontalBox {
+            padding: 0px;
+            Label { text: "Pages per file"; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.every;
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+                accepted => { root.ok(); }
+            }
+        }
+        if root.mode == 1: HorizontalBox {
+            padding: 0px;
+            Label { text: "Ranges"; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.ranges;
+                placeholder-text: "one file per range, e.g. 1-3; 4-9; 10-";
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+                accepted => { root.ok(); }
+            }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Split…"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// A message with an OK button, for errors and results.
+export component MessageDialog inherits DialogScrim {
+    in property <string> title;
+    in property <string> message;
+    callback ok();
+    dismiss => { root.ok(); }
+    Card {
+        card-width: 440px;
+        Title { text: root.title; }
+        Text { text: root.message; color: Theme.text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "OK"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// Unsaved changes: Save, Don't Save or Cancel.
+export component UnsavedDialog inherits DialogScrim {
+    in property <string> file-name;
+    callback save();
+    callback discard();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Save changes?"; }
+        Text {
+            text: "\"" + root.file-name + "\" has unsaved changes. They are lost if you don't save them.";
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Don't Save"; clicked => { root.discard(); } }
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Save"; primary: true; clicked => { root.save(); } }
+        }
+    }
+}

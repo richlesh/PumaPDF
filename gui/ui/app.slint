@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// PumaPDF main window: menu bar, toolbar, page thumbnails and the page view.
+
+import { Button, ScrollView, Palette, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "@glowingcat/theme.slint";
+import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog } from "dialogs.slint";
+
+// Re-export the kit's Theme so Rust can push the OS colors into it.
+export { Theme }
+
+// One page in the continuous page view. Positions are in logical pixels
+// within the scrolled content; Rust lays the pages out.
+export struct PageItem {
+    y: length,
+    width: length,
+    height: length,
+    image: image,
+}
+
+export struct ThumbItem {
+    width: length,
+    height: length,
+    image: image,
+    selected: bool,
+}
+
+// Which page-range dialog is open.
+export enum RangeOp { none, export-png, remove, extract }
+
+export component MainWindow inherits Window {
+    out property <string> window-title: root.doc-title == "" ? "PumaPDF" : root.doc-title + (root.dirty ? " — Edited" : "") + " — PumaPDF";
+    title: root.window-title;
+    preferred-width: 1100px;
+    preferred-height: 800px;
+    min-width: 520px;
+    min-height: 360px;
+    background: Theme.window-bg;
+    icon: root.app-icon;
+
+    // ---- App shell -------------------------------------------------------
+    in property <string> app-version;
+    in property <image> app-icon;
+    in property <bool> is-macos: false;
+    in property <length> base-font-size: 13px;
+    default-font-size: root.base-font-size;
+    in-out property <bool> theme-dark: true;
+    init => {
+        Theme.dark = root.theme-dark;
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+        keys.focus();
+    }
+    changed theme-dark => {
+        Theme.dark = root.theme-dark;
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // ---- Document --------------------------------------------------------
+    in property <bool> doc-loaded;
+    in property <string> doc-title;
+    in property <bool> dirty;
+    in property <int> page-count;
+    in property <int> current-page;          // one-based
+    in property <int> zoom-percent: 100;
+    in property <bool> fit-width;
+    in property <[PageItem]> pages;
+    in property <[ThumbItem]> thumbs;
+    in property <length> doc-width;
+    in property <length> doc-height;
+    in property <string> status;
+    in-out property <length> scroll-y: 0px;   // content-y of the page view (<= 0)
+    in-out property <length> thumbs-scroll-y: 0px;
+    out property <length> view-width: view.visible-width;
+    out property <length> view-height: view.visible-height;
+
+    callback open-file();
+    callback save();
+    callback save-as();
+    callback close-doc();
+    callback quit();
+    callback show-split();
+    callback show-range-dialog(RangeOp);
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-actual();
+    callback zoom-fit();
+    callback go-to-page(int);                // one-based
+    callback view-changed();
+    callback thumb-clicked(int, bool, bool); // index, toggle, extend
+
+    // ---- Dialogs ---------------------------------------------------------
+    in-out property <bool> show-about;
+    in-out property <bool> show-splash;
+    in-out property <bool> show-license;
+    in-out property <bool> show-settings;
+    in-out property <bool> show-unsaved;
+    in-out property <bool> show-message;
+    in-out property <string> message-title;
+    in-out property <string> message-text;
+    in property <bool> licensed;
+    in-out property <string> license-email;
+    in-out property <string> license-key;
+    in property <bool> license-valid;
+    in-out property <int> settings-theme-index;
+    in-out property <int> settings-font-index;
+    in-out property <RangeOp> range-op: RangeOp.none;
+    in-out property <string> range-pages;
+    in-out property <string> range-extra;
+    in-out property <string> range-error;
+    in-out property <bool> split-open;
+    in-out property <int> split-mode;
+    in-out property <string> split-every: "1";
+    in-out property <string> split-ranges;
+    in-out property <string> split-error;
+    callback range-ok();
+    callback split-ok();
+    callback unsaved-save();
+    callback unsaved-discard();
+    callback unsaved-cancel();
+    callback license-key-edited();
+    callback license-save();
+    callback settings-save();
+    callback settings-cancel();
+    callback font-size-changed(int);
+    callback open-url(string);
+
+    // Edit-menu broadcast to the focused text field (see the kit's ClipField).
+    property <int> edit-op;
+    property <int> edit-serial;
+    callback edit(int);
+    edit(op) => { root.edit-op = op; root.edit-serial += 1; }
+
+    property <bool> modal: root.show-about || root.show-splash || root.show-license
+        || root.show-settings || root.show-unsaved || root.show-message
+        || root.range-op != RangeOp.none || root.split-open;
+
+    // On macOS, About and Settings go in the application menu (see
+    // macos_menu.rs) and Quit is supplied by the system.
+    MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "Open…"; shortcut: @keys(Control + O); activated => { root.open-file(); } }
+            MenuItem { title: "Save"; enabled: root.doc-loaded && root.dirty; shortcut: @keys(Control + S); activated => { root.save(); } }
+            MenuItem { title: "Save As…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + S); activated => { root.save-as(); } }
+            MenuItem { title: "Close"; enabled: root.doc-loaded; shortcut: @keys(Control + W); activated => { root.close-doc(); } }
+            MenuSeparator {}
+            MenuItem { title: "Export Pages as PNG…"; enabled: root.doc-loaded; shortcut: @keys(Control + E); activated => { root.show-range-dialog(RangeOp.export-png); } }
+            if !root.is-macos: MenuSeparator {}
+            if !root.is-macos: MenuItem { title: "Settings…"; activated => { root.show-settings = true; } }
+            if !root.is-macos: MenuSeparator {}
+            if !root.is-macos: MenuItem { title: "Quit"; shortcut: @keys(Control + Q); activated => { root.quit(); } }
+        }
+        Menu {
+            title: "Edit";
+            MenuItem { title: "Cut"; activated => { root.edit(1); } }
+            MenuItem { title: "Copy"; activated => { root.edit(2); } }
+            MenuItem { title: "Paste"; activated => { root.edit(3); } }
+            MenuItem { title: "Select All"; activated => { root.edit(4); } }
+        }
+        Menu {
+            title: "Pages";
+            MenuItem { title: "Remove Pages…"; enabled: root.doc-loaded && root.page-count > 1; shortcut: @keys(Control + Backspace); activated => { root.show-range-dialog(RangeOp.remove); } }
+            MenuItem { title: "Extract Pages to New PDF…"; enabled: root.doc-loaded; activated => { root.show-range-dialog(RangeOp.extract); } }
+            MenuItem { title: "Split Document…"; enabled: root.doc-loaded; activated => { root.show-split(); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Zoom In"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift? + "+"); activated => { root.zoom-in(); } }
+            MenuItem { title: "Zoom Out"; enabled: root.doc-loaded; shortcut: @keys(Control + "-"); activated => { root.zoom-out(); } }
+            MenuItem { title: "Actual Size"; enabled: root.doc-loaded; shortcut: @keys(Control + "0"); activated => { root.zoom-actual(); } }
+            MenuItem { title: "Fit Width"; enabled: root.doc-loaded; shortcut: @keys(Control + "9"); activated => { root.zoom-fit(); } }
+            MenuSeparator {}
+            MenuItem { title: "First Page"; enabled: root.doc-loaded; activated => { root.go-to-page(1); } }
+            MenuItem { title: "Previous Page"; enabled: root.doc-loaded && root.current-page > 1; activated => { root.go-to-page(root.current-page - 1); } }
+            MenuItem { title: "Next Page"; enabled: root.doc-loaded && root.current-page < root.page-count; activated => { root.go-to-page(root.current-page + 1); } }
+            MenuItem { title: "Last Page"; enabled: root.doc-loaded; activated => { root.go-to-page(root.page-count); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "License Key…"; activated => { root.show-license = true; } }
+            if !root.is-macos: MenuSeparator {}
+            if !root.is-macos: MenuItem { title: "About PumaPDF"; activated => { root.show-about = true; } }
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.modal || !root.doc-loaded { return reject; }
+            if e.text == Key.PageDown || e.text == " " {
+                root.scroll-y = max(root.scroll-y - root.view-height * 0.9, min(0px, root.view-height - root.doc-height));
+                return accept;
+            }
+            if e.text == Key.PageUp {
+                root.scroll-y = min(0px, root.scroll-y + root.view-height * 0.9);
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.scroll-y = max(root.scroll-y - 40px, min(0px, root.view-height - root.doc-height));
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.scroll-y = min(0px, root.scroll-y + 40px);
+                return accept;
+            }
+            if e.text == Key.Home { root.go-to-page(1); return accept; }
+            if e.text == Key.End { root.go-to-page(root.page-count); return accept; }
+            if e.text == Key.RightArrow { root.go-to-page(root.current-page + 1); return accept; }
+            if e.text == Key.LeftArrow { root.go-to-page(root.current-page - 1); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // ---- Toolbar ----
+            Rectangle {
+                background: Theme.card-bg;
+                height: bar.preferred-height;
+                bar := HorizontalBox {
+                    padding: 6px;
+                    spacing: 6px;
+                    Button { text: "Open…"; clicked => { root.open-file(); } }
+                    Button { text: "Save"; enabled: root.doc-loaded && root.dirty; clicked => { root.save(); } }
+                    Rectangle { width: 8px; }
+                    Button { text: "◀"; enabled: root.doc-loaded && root.current-page > 1; accessible-label: "Previous Page"; clicked => { root.go-to-page(root.current-page - 1); } }
+                    Text {
+                        text: root.doc-loaded ? "Page " + root.current-page + " of " + root.page-count : "No document";
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        min-width: 110px;
+                        horizontal-alignment: center;
+                    }
+                    Button { text: "▶"; enabled: root.doc-loaded && root.current-page < root.page-count; accessible-label: "Next Page"; clicked => { root.go-to-page(root.current-page + 1); } }
+                    Rectangle { width: 8px; }
+                    Button { text: "−"; enabled: root.doc-loaded; accessible-label: "Zoom Out"; clicked => { root.zoom-out(); } }
+                    Text { text: root.zoom-percent + "%"; color: Theme.text; vertical-alignment: center; min-width: 48px; horizontal-alignment: center; }
+                    Button { text: "+"; enabled: root.doc-loaded; accessible-label: "Zoom In"; clicked => { root.zoom-in(); } }
+                    Button { text: "Fit Width"; enabled: root.doc-loaded; checkable: true; checked: root.fit-width; clicked => { root.zoom-fit(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Export PNG…"; enabled: root.doc-loaded; clicked => { root.show-range-dialog(RangeOp.export-png); } }
+                    Button { text: "Split…"; enabled: root.doc-loaded; clicked => { root.show-split(); } }
+                    Button { text: "Remove Pages…"; enabled: root.doc-loaded && root.page-count > 1; clicked => { root.show-range-dialog(RangeOp.remove); } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                // ---- Thumbnails ----
+                if root.doc-loaded: Rectangle {
+                    width: 168px;
+                    background: Theme.card-bg;
+                    thumb-view := ScrollView {
+                        content-y <=> root.thumbs-scroll-y;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+                            alignment: start;
+                            for t[i] in root.thumbs: Rectangle {
+                                height: t.height + 26px;
+                                border-radius: 6px;
+                                background: t.selected ? Theme.highlight : (i + 1 == root.current-page ? Theme.hover-row : transparent);
+                                Rectangle {
+                                    y: 4px;
+                                    width: t.width;
+                                    height: t.height;
+                                    background: white;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    Image { source: t.image; width: parent.width; height: parent.height; image-fit: fill; }
+                                }
+                                Text {
+                                    y: t.height + 6px;
+                                    text: i + 1;
+                                    color: t.selected ? Theme.highlight-text : Theme.muted-text;
+                                    horizontal-alignment: center;
+                                    width: parent.width;
+                                }
+                                TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: "Page " + (i + 1);
+                                    accessible-action-default => { root.thumb-clicked(i, false, false); }
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                            root.thumb-clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                            keys.focus();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.doc-loaded: Rectangle { width: 1px; background: Theme.hairline; }
+
+                // ---- Page view ----
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: root.theme-dark ? #3a3a3a : #d0d0d0;
+                    view := ScrollView {
+                        content-width: max(self.visible-width, root.doc-width);
+                        content-height: max(self.visible-height, root.doc-height);
+                        content-y <=> root.scroll-y;
+                        changed content-y => { root.view-changed(); }
+                        changed visible-width => { root.view-changed(); }
+                        changed visible-height => { root.view-changed(); }
+                        for p in root.pages: Rectangle {
+                            x: max(16px, (view.content-width - p.width) / 2);
+                            y: p.y;
+                            width: p.width;
+                            height: p.height;
+                            background: white;
+                            drop-shadow-blur: 8px;
+                            drop-shadow-offset-y: 2px;
+                            drop-shadow-color: #00000070;
+                            Image { source: p.image; width: parent.width; height: parent.height; image-fit: fill; }
+                        }
+                    }
+                    if !root.doc-loaded: VerticalBox {
+                        alignment: center;
+                        Image { source: root.app-icon; width: 128px; height: 128px; opacity: 0.8; x: (parent.width - self.width) / 2; }
+                        Text { text: "Open a PDF to get started"; color: Theme.muted-text; font-size: root.base-font-size * 1.3; horizontal-alignment: center; }
+                        HorizontalBox {
+                            alignment: center;
+                            Button { text: "Open…"; primary: true; clicked => { root.open-file(); } }
+                        }
+                    }
+                }
+            }
+
+            // ---- Status bar ----
+            Rectangle { height: 1px; background: Theme.hairline; }
+            Rectangle {
+                background: Theme.card-bg;
+                height: status-text.preferred-height + 8px;
+                status-text := Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: root.status;
+                    color: Theme.muted-text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ---- Dialogs (last, so they cover the window) ----
+    if root.range-op != RangeOp.none: PageRangeDialog {
+        title: root.range-op == RangeOp.export-png ? "Export Pages as PNG"
+            : root.range-op == RangeOp.remove ? "Remove Pages" : "Extract Pages";
+        hint: root.range-op == RangeOp.export-png ? "One PNG file per page is written to the folder you choose next."
+            : root.range-op == RangeOp.remove ? "The pages are removed from the open document. Save to keep the change."
+            : "Copies of the pages, in the order given, are saved as a new PDF. The open document is not changed.";
+        ok-text: root.range-op == RangeOp.remove ? "Remove" : root.range-op == RangeOp.export-png ? "Export…" : "Extract…";
+        page-count: root.page-count;
+        pages <=> root.range-pages;
+        extra-label: root.range-op == RangeOp.export-png ? "Resolution (DPI)" : "";
+        extra <=> root.range-extra;
+        error: root.range-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.range-ok(); }
+        cancel => { root.range-op = RangeOp.none; keys.focus(); }
+    }
+    if root.split-open: SplitDialog {
+        page-count: root.page-count;
+        mode <=> root.split-mode;
+        every <=> root.split-every;
+        ranges <=> root.split-ranges;
+        error: root.split-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.split-ok(); }
+        cancel => { root.split-open = false; keys.focus(); }
+    }
+    if root.show-unsaved: UnsavedDialog {
+        file-name: root.doc-title;
+        save => { root.unsaved-save(); }
+        discard => { root.unsaved-discard(); }
+        cancel => { root.unsaved-cancel(); }
+    }
+    if root.show-message: MessageDialog {
+        title: root.message-title;
+        message: root.message-text;
+        ok => { root.show-message = false; keys.focus(); }
+    }
+    if root.show-about: AboutDialog {
+        app-name: "PumaPDF";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/PumaPDF.html";
+        issues: "https://github.com/richlesh/PumaPDF/issues";
+        licensed: root.licensed;
+        ok => { root.show-about = false; keys.focus(); }
+        open-url(u) => { root.open-url(u); }
+    }
+    if root.show-splash: SplashDialog {
+        app-name: "PumaPDF";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/PumaPDF.html";
+        ok => { root.show-splash = false; keys.focus(); }
+        open-url(u) => { root.open-url(u); }
+    }
+    if root.show-license: LicenseDialog {
+        email <=> root.license-email;
+        key <=> root.license-key;
+        valid: root.license-valid;
+        website: "https://glowingcat.com/PumaPDF.html";
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        key-edited => { root.license-key-edited(); }
+        save => { root.license-save(); }
+        cancel => { root.show-license = false; keys.focus(); }
+        open-url(u) => { root.open-url(u); }
+    }
+    if root.show-settings: SettingsDialog {
+        theme-index <=> root.settings-theme-index;
+        font-index <=> root.settings-font-index;
+        theme-changed(i) => { root.theme-dark = i == 1; }
+        font-size-changed(i) => { root.font-size-changed(i); }
+        save => { root.settings-save(); }
+        cancel => { root.settings-cancel(); }
+    }
+}
