@@ -54,13 +54,22 @@ app icon is a placeholder.
   (a page with no text layer is sent as an image). Uses the AIChat settings
   the other Glowing Cat apps use. Shows a diff before applying.
 
-### 3. Forms, free text and signatures
+### 3. Forms, free text and signatures — engine and CLI done, GUI pending
 
-- AcroForm fields through `pdfium-render`'s form API: list, fill, check,
-  choose, and flatten on save if asked.
-- Free text at a click position for PDFs without fields (font, size, color).
-- Signature images: a saved library of transparent PNGs, placed, moved and
-  scaled on the page as image objects.
+- [x] AcroForm fields: `Document::form_fields`, `set_field(s)`,
+  `flatten_forms` in `core/src/forms.rs`. `pdfium-render`'s form API cannot
+  set combo/list values or select an off radio button, and does not rebuild
+  appearance streams, so this drives PDFium's form-fill events directly
+  (focus, type or click, release focus). Not supported: XFA, form
+  JavaScript, signing; password-protected files cannot be edited.
+- [x] Free text at a position (`Document::add_text`: built-in fonts or an
+  embedded TTF, size, color, multi-line) in `core/src/stamp.rs`.
+- [x] Signature images: `Document::add_image` keeps PNG alpha;
+  `signatures::SignatureStore` (folder of PNGs) and
+  `signatures::signature_from_image` (white to transparent, crop).
+- [x] CLI: `fields`, `fill`, `add-text`, `add-image`.
+- [ ] GUI: field editing in the page view, click-to-place text, signature
+  library dialog, placing, moving and scaling signature images.
 
 ### 4. Redaction
 

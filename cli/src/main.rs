@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pumapdf_core::{pages, Document};
+use pumapdf_core::{pages, Document, FieldValue, FormField, Rect, TextStyle};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -65,6 +65,151 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// List the form fields: page, kind, name, value, options.
+    Fields {
+        input: PathBuf,
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fill form fields with NAME=VALUE pairs and write a new PDF.
+    ///
+    /// Checkboxes take yes/no, true/false, on/off or 1/0. Choice fields take
+    /// an option text and radio groups an export value (see `fields`).
+    Fill {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Draw the values into the pages and remove the fields.
+        #[arg(long)]
+        flatten: bool,
+        /// NAME=VALUE pairs.
+        #[arg(value_name = "NAME=VALUE")]
+        values: Vec<String>,
+    },
+    /// Draw text on a page; \n in --text starts a new line.
+    AddText {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Page number (one-based).
+        #[arg(long)]
+        page: usize,
+        /// Points from the left edge to the start of the first line.
+        #[arg(long)]
+        x: f32,
+        /// Points from the bottom edge to the first baseline.
+        #[arg(long)]
+        y: f32,
+        #[arg(long, default_value_t = 12.0)]
+        size: f32,
+        #[arg(long)]
+        text: String,
+        /// helvetica, times or courier (with -bold, -italic, -bolditalic), or a .ttf path.
+        #[arg(long, default_value = "helvetica")]
+        font: String,
+        /// Text color as RRGGBB.
+        #[arg(long, default_value = "000000")]
+        color: String,
+        /// Baseline distance as a multiple of the size.
+        #[arg(long, default_value_t = 1.2)]
+        line_spacing: f32,
+    },
+    /// Place a PNG (alpha is kept) on a page.
+    AddImage {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Page number (one-based).
+        #[arg(long)]
+        page: usize,
+        /// Left,bottom,right,top in points from the page's bottom left.
+        #[arg(long)]
+        rect: String,
+        image: PathBuf,
+    },
+}
+
+fn parse_rect(s: &str) -> Result<Rect> {
+    let v: Vec<f32> = s
+        .split(',')
+        .map(|n| n.trim().parse::<f32>())
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("--rect {s:?}: expected four numbers l,b,r,t"))?;
+    match v[..] {
+        [left, bottom, right, top] => Ok(Rect {
+            left,
+            bottom,
+            right,
+            top,
+        }),
+        _ => anyhow::bail!("--rect {s:?}: expected four numbers l,b,r,t"),
+    }
+}
+
+fn parse_color(s: &str) -> Result<[u8; 3]> {
+    let hex = s.trim_start_matches('#');
+    let ok = hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit());
+    anyhow::ensure!(ok, "--color {s:?}: expected RRGGBB");
+    let n = u32::from_str_radix(hex, 16)?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
+/// A one-based page number from the command line, as an index.
+fn page_index(page: usize) -> Result<usize> {
+    page.checked_sub(1)
+        .context("--page is one-based; the first page is 1")
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn field_json(f: &FormField) -> String {
+    let options: Vec<_> = f.options.iter().map(|o| json_string(o)).collect();
+    format!(
+        "{{\"page\":{},\"name\":{},\"kind\":{},\"value\":{},\"options\":[{}],\"read_only\":{},\"rect\":[{},{},{},{}]}}",
+        f.page + 1,
+        json_string(&f.name),
+        json_string(f.kind.label()),
+        f.value.as_deref().map_or("null".into(), json_string),
+        options.join(","),
+        f.read_only,
+        f.rect.left,
+        f.rect.bottom,
+        f.rect.right,
+        f.rect.top
+    )
+}
+
+fn field_row(f: &FormField) -> String {
+    let mut row = format!(
+        "{:>4}  {:<9} {:<24} {}",
+        f.page + 1,
+        f.kind.label(),
+        f.name,
+        f.value.as_deref().unwrap_or("-")
+    );
+    if !f.options.is_empty() {
+        row.push_str(&format!("  [{}]", f.options.join(" | ")));
+    }
+    if f.read_only {
+        row.push_str("  (read-only)");
+    }
+    row
 }
 
 fn stem(path: &Path) -> String {
@@ -162,6 +307,80 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             doc.save(&output)?;
             lines.push(output.display().to_string());
         }
+        Command::Fields { input, json } => {
+            let fields = open(&input)?.form_fields()?;
+            if json {
+                let items: Vec<_> = fields.iter().map(field_json).collect();
+                lines.push(format!("[{}]", items.join(",")));
+            } else if fields.is_empty() {
+                lines.push("No form fields.".into());
+            } else {
+                lines.push(format!("{:>4}  {:<9} {:<24} VALUE", "PAGE", "KIND", "NAME"));
+                lines.extend(fields.iter().map(field_row));
+            }
+        }
+        Command::Fill {
+            input,
+            output,
+            flatten,
+            values,
+        } => {
+            let pairs: Vec<(String, String)> = values
+                .iter()
+                .map(|v| {
+                    v.split_once('=')
+                        .map(|(n, val)| (n.to_string(), val.to_string()))
+                        .with_context(|| format!("{v:?}: expected NAME=VALUE"))
+                })
+                .collect::<Result<_>>()?;
+            let mut doc = open(&input)?;
+            let sets: Vec<(&str, FieldValue)> = pairs
+                .iter()
+                .map(|(n, v)| (n.as_str(), FieldValue::Text(v.clone())))
+                .collect();
+            doc.set_fields(&sets)?;
+            if flatten {
+                doc.flatten_forms()?;
+            }
+            doc.save(&output)?;
+            lines.push(output.display().to_string());
+        }
+        Command::AddText {
+            input,
+            output,
+            page,
+            x,
+            y,
+            size,
+            text,
+            font,
+            color,
+            line_spacing,
+        } => {
+            let mut doc = open(&input)?;
+            let style = TextStyle {
+                font,
+                size,
+                color: parse_color(&color)?,
+                line_spacing,
+            };
+            doc.add_text(page_index(page)?, x, y, &text.replace("\\n", "\n"), &style)?;
+            doc.save(&output)?;
+            lines.push(output.display().to_string());
+        }
+        Command::AddImage {
+            input,
+            output,
+            page,
+            rect,
+            image,
+        } => {
+            let mut doc = open(&input)?;
+            let png = std::fs::read(&image).with_context(|| format!("read {}", image.display()))?;
+            doc.add_image(page_index(page)?, parse_rect(&rect)?, &png)?;
+            doc.save(&output)?;
+            lines.push(output.display().to_string());
+        }
     }
     Ok(lines)
 }
@@ -239,6 +458,141 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(page_numbers(&Document::open(&output).unwrap()), vec![4, 2]);
+    }
+
+    fn form_file(dir: &Path) -> String {
+        let path = dir.join("form.pdf");
+        std::fs::write(&path, pumapdf_core::document::testing::form_pdf_bytes()).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn fields_prints_a_table_and_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = form_file(dir.path());
+        let table = cli(&["fields", &input]).unwrap();
+        assert!(table[0].contains("NAME"));
+        assert!(table
+            .iter()
+            .any(|l| l.contains("name") && l.contains("Ada")));
+        assert!(table
+            .iter()
+            .any(|l| l.contains("country") && l.contains("Canada | France")));
+        assert!(table
+            .iter()
+            .any(|l| l.contains("ro") && l.contains("(read-only)")));
+        let json = cli(&["fields", &input, "--json"]).unwrap().remove(0);
+        assert!(
+            json.starts_with("[{\"page\":1,\"name\":\"name\",\"kind\":\"text\",\"value\":\"Ada\""),
+            "{json}"
+        );
+        assert!(json.contains("\"options\":[\"small\",\"large\"]"), "{json}");
+    }
+
+    #[test]
+    fn fill_sets_values_and_can_flatten() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = form_file(dir.path());
+        let out = dir.path().join("out.pdf");
+        let out_s = out.to_str().unwrap();
+        cli(&[
+            "fill",
+            &input,
+            "-o",
+            out_s,
+            "name=Grace = Hopper",
+            "agree=yes",
+            "country=Japan",
+            "size=large",
+        ])
+        .unwrap();
+        let f = |name: &str| {
+            Document::open(&out)
+                .unwrap()
+                .form_fields()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == name)
+                .unwrap()
+                .value
+        };
+        assert_eq!(f("name").as_deref(), Some("Grace = Hopper"));
+        assert_eq!(f("agree").as_deref(), Some("Yes"));
+        assert_eq!(f("country").as_deref(), Some("Japan"));
+        assert_eq!(f("size").as_deref(), Some("large"));
+        cli(&["fill", &input, "-o", out_s, "--flatten", "name=Flat"]).unwrap();
+        assert!(Document::open(&out)
+            .unwrap()
+            .form_fields()
+            .unwrap()
+            .is_empty());
+        assert!(cli(&["fill", &input, "-o", out_s, "nope=1"]).is_err());
+        assert!(cli(&["fill", &input, "-o", out_s, "novalue"]).is_err());
+    }
+
+    #[test]
+    fn add_text_and_add_image_write_a_new_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = sample(dir.path(), 2);
+        let out = dir.path().join("out.pdf");
+        let out_s = out.to_str().unwrap();
+        cli(&[
+            "add-text",
+            &input,
+            "-o",
+            out_s,
+            "--page",
+            "2",
+            "--x",
+            "100",
+            "--y",
+            "400",
+            "--size",
+            "18",
+            "--color",
+            "ff0000",
+            "--text",
+            "Hello\\nWorld",
+        ])
+        .unwrap();
+        let doc = Document::open(&out).unwrap();
+        let text = doc.page_text(1).unwrap();
+        assert!(text.contains("Hello") && text.contains("World"), "{text:?}");
+        assert!(!doc.page_text(0).unwrap().contains("Hello"));
+        let png = dir.path().join("s.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]))
+            .save(&png)
+            .unwrap();
+        cli(&[
+            "add-image",
+            out_s,
+            "-o",
+            out_s,
+            "--page",
+            "1",
+            "--rect",
+            "100,100,200,150",
+            png.to_str().unwrap(),
+        ])
+        .unwrap();
+        let img = Document::open(&out).unwrap().render(0, 1.0).unwrap();
+        assert_eq!(img.get_pixel(150, 792 - 125).0, [0, 0, 0, 255]);
+        assert!(cli(&[
+            "add-text", &input, "-o", out_s, "--page", "0", "--x", "1", "--y", "1", "--text", "x"
+        ])
+        .is_err());
+        assert!(cli(&[
+            "add-image",
+            &input,
+            "-o",
+            out_s,
+            "--page",
+            "1",
+            "--rect",
+            "1,2,3",
+            png.to_str().unwrap()
+        ])
+        .is_err());
     }
 
     #[test]
