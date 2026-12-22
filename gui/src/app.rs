@@ -72,6 +72,8 @@ pub struct Ctl {
     tasks_rx: Receiver<TaskMsg>,
     after_unsaved: Option<After>,
     tools: tools::ToolState,
+    /// Page space to displayed page, per page (handles `/Rotate`).
+    transforms: Vec<pumapdf_core::PageTransform>,
 }
 
 type Shared = Rc<RefCell<Ctl>>;
@@ -160,14 +162,20 @@ impl Ctl {
     /// and thumbnail models.
     fn reload_pages(&mut self) {
         self.generation += 1;
-        self.page_pts = match &self.doc {
+        (self.page_pts, self.transforms) = match &self.doc {
             Some(doc) => {
                 let doc = doc.lock().unwrap();
                 (0..doc.page_count())
-                    .map(|i| doc.page_size(i).unwrap_or((612.0, 792.0)))
-                    .collect()
+                    .map(|i| {
+                        let size = doc.page_size(i).unwrap_or((612.0, 792.0));
+                        let t = doc
+                            .page_transform(i)
+                            .unwrap_or_else(|_| pumapdf_core::PageTransform::upright(size.1));
+                        (size, t)
+                    })
+                    .unzip()
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
         self.renderer
             .set_document(self.doc.clone(), self.generation);
@@ -834,6 +842,7 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         tasks_rx,
         after_unsaved: None,
         tools: tools::ToolState::default(),
+        transforms: Vec::new(),
     }));
     w.set_marks(c.borrow().tools.marks.clone().into());
     c.borrow().show_ai_settings();
@@ -1562,6 +1571,95 @@ mod tests {
         c.borrow_mut().read_ai_settings();
         assert!(w.get_ai_ready());
         assert_eq!(c.borrow().settings.ai.model, "llava");
+    }
+
+    /// A 3-page numbered document whose page 2 is rotated 90 degrees.
+    fn rotated_doc() -> (MainWindow, Shared, tempfile::TempDir) {
+        let (w, c) = window();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rot.pdf");
+        let mut doc = numbered_pdf(3);
+        doc.set_rotation(1, 1).unwrap();
+        doc.save(&path).unwrap();
+        open_path(&c, path);
+        (w, c, dir)
+    }
+
+    #[test]
+    fn selection_and_marks_follow_page_rotation() {
+        let (w, c, _dir) = rotated_doc();
+        let (pw, ph) = c.borrow().page_pts[1];
+        assert!(pw > ph, "page 2 shows landscape");
+        // Find "Page 2", then drag over the hit's mark as drawn on screen.
+        w.invoke_find("Page 2".into());
+        let m = (0..w.get_marks().row_count())
+            .map(|i| w.get_marks().row_data(i).unwrap())
+            .find(|m| m.kind == tools::MARK_CURRENT_HIT)
+            .unwrap();
+        assert!(
+            m.height > m.width,
+            "rotated text runs down the screen ({} x {})",
+            m.width,
+            m.height
+        );
+        let top = c.borrow().layout.ys[1];
+        w.invoke_find("".into());
+        w.invoke_page_drag(
+            1,
+            m.x - 4.0,
+            m.y - top - 4.0,
+            m.x + m.width + 4.0,
+            m.y - top + m.height + 4.0,
+        );
+        assert_eq!(c.borrow().tools.selection_text.trim(), "Page 2");
+    }
+
+    #[test]
+    fn redaction_works_on_a_rotated_page() {
+        let (w, c, dir) = rotated_doc();
+        w.set_find_text("Page 2".into());
+        w.invoke_mark_search_hits();
+        assert_eq!(w.get_redact_count(), 1);
+        let out = dir.path().join("out.pdf");
+        c.borrow().apply_redactions(out.clone());
+        match wait_task(&c) {
+            TaskMsg::Redacted(path, bytes) => c.borrow_mut().redacted(path, bytes),
+            TaskMsg::Failed(m) => panic!("{m}"),
+            _ => panic!("unexpected message"),
+        }
+        let saved = Document::open(&out).unwrap();
+        assert!(!saved.page_text(1).unwrap().contains("Page 2"));
+        assert!(saved.page_text(2).unwrap().contains("Page 3"));
+    }
+
+    #[test]
+    fn add_text_reads_upright_on_a_rotated_page() {
+        let (w, c, _dir) = rotated_doc();
+        w.invoke_tool_changed(Tool::AddText);
+        // Click 100 pt from the left and 100 pt from the top of page 2 as shown.
+        let k = c.borrow().layout.sizes[1].0 / c.borrow().page_pts[1].0;
+        w.invoke_page_drag(1, 100.0 * k, 100.0 * k, 100.0 * k, 100.0 * k);
+        w.set_add_text_text("Sideways no more".into());
+        w.invoke_add_text_ok();
+        let ctl = c.borrow();
+        let doc = ctl.doc.clone().unwrap();
+        let chars = doc.lock().unwrap().chars(1).unwrap();
+        let mine: Vec<_> = chars
+            .iter()
+            .filter(|ch| "Sidewaysnomr".contains(ch.ch))
+            .collect();
+        let r = mine
+            .iter()
+            .map(|ch| ch.rect)
+            .reduce(|a, b| a.union(&b))
+            .unwrap();
+        let (vx, vy, vw, vh) = ctl.transforms[1].rect_to_view(r);
+        assert!(vw > vh * 3.0, "upright: {vw} x {vh}");
+        // PDFium reports looser boxes for rotated glyphs, so allow more room.
+        assert!(
+            (vx - 100.0).abs() < 4.0 && (vy - 100.0).abs() < 15.0,
+            "at {vx},{vy}"
+        );
     }
 
     #[test]

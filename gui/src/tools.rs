@@ -74,21 +74,34 @@ impl Ctl {
         self.layout.sizes.get(page).map_or(1.0, |s| s.0) / w
     }
 
-    /// A point given in page pixels, in PDF points.
-    pub(super) fn px_to_pt(&self, page: usize, x: f32, y: f32) -> (f32, f32) {
+    fn transform(&self, page: usize) -> pumapdf_core::PageTransform {
+        self.transforms
+            .get(page)
+            .copied()
+            .unwrap_or_else(|| pumapdf_core::PageTransform::upright(self.page_pts[page].1))
+    }
+
+    /// A point given in page pixels, in points from the top left of the
+    /// page as displayed.
+    pub(super) fn px_to_view(&self, page: usize, x: f32, y: f32) -> (f32, f32) {
         let k = self.px_per_pt(page);
-        let h = self.page_pts[page].1;
-        (x / k, h - y / k)
+        (x / k, y / k)
+    }
+
+    /// A point given in page pixels, in PDF page space.
+    pub(super) fn px_to_pt(&self, page: usize, x: f32, y: f32) -> (f32, f32) {
+        let (vx, vy) = self.px_to_view(page, x, y);
+        self.transform(page).to_page(vx, vy)
     }
 
     fn mark(&self, page: usize, r: Rect, kind: i32) -> Mark {
         let k = self.px_per_pt(page);
-        let h = self.page_pts[page].1;
+        let (vx, vy, w, h) = self.transform(page).rect_to_view(r);
         Mark {
-            x: r.left * k,
-            y: self.layout.ys[page] + (h - r.top) * k,
-            width: (r.right - r.left) * k,
-            height: (r.top - r.bottom) * k,
+            x: vx * k,
+            y: self.layout.ys[page] + vy * k,
+            width: w * k,
+            height: h * k,
             page_width: self.layout.sizes[page].0,
             kind,
         }
@@ -183,8 +196,9 @@ impl Ctl {
         }
         let click = (x1 - x0).abs() < CLICK_SLOP && (y1 - y0).abs() < CLICK_SLOP;
         let (ax, ay) = self.px_to_pt(page, x0, y0);
-        let (bx, by) = self.px_to_pt(page, x1, y1);
-        let rect = Rect::new(ax, ay, bx, by).normalized();
+        let va = self.px_to_view(page, x0, y0);
+        let vb = self.px_to_view(page, x1, y1);
+        let rect = self.transform(page).rect_from_view(va, vb);
         match self.tools.tool.unwrap_or(Tool::Select) {
             Tool::Select => {
                 if click {
@@ -194,22 +208,23 @@ impl Ctl {
                 }
             }
             Tool::AddText => {
-                self.tools.text_point = Some((page, ax, ay));
+                self.tools.text_point = Some((page, va.0, va.1));
                 let w = self.window();
                 w.set_add_text_error(SharedString::new());
                 w.set_show_add_text(true);
             }
             Tool::Signature => {
+                // The box in view space (top left origin), as the user sees it.
                 let target = if click {
                     let h = self.tools.signature.as_ref().map_or(0.4, |s| s.1) * SIGNATURE_WIDTH;
                     Rect::new(
-                        ax - SIGNATURE_WIDTH / 2.0,
-                        ay - h / 2.0,
-                        ax + SIGNATURE_WIDTH / 2.0,
-                        ay + h / 2.0,
+                        va.0 - SIGNATURE_WIDTH / 2.0,
+                        va.1 - h / 2.0,
+                        va.0 + SIGNATURE_WIDTH / 2.0,
+                        va.1 + h / 2.0,
                     )
                 } else {
-                    rect
+                    Rect::new(va.0, va.1, vb.0, vb.1).normalized()
                 };
                 self.place_signature(page, target);
             }
@@ -448,7 +463,7 @@ impl Ctl {
 
     pub(super) fn add_text_ok(&mut self) {
         let w = self.window();
-        let Some((page, x, y)) = self.tools.text_point else {
+        let Some((page, vx, vy)) = self.tools.text_point else {
             return;
         };
         let text = w.get_add_text_text().to_string();
@@ -477,12 +492,13 @@ impl Ctl {
             color,
             ..TextStyle::default()
         };
-        // The click is the top left of the text; the engine wants the baseline.
-        let result = self.doc.as_ref().map(|d| {
-            d.lock()
-                .unwrap()
-                .add_text(page, x, y - size * 0.8, &text, &style)
-        });
+        // The click is the top left of the text; the engine wants the
+        // baseline, which is lower on the page as displayed.
+        let (x, y) = self.transform(page).to_page(vx, vy + size * 0.8);
+        let result = self
+            .doc
+            .as_ref()
+            .map(|d| d.lock().unwrap().add_text(page, x, y, &text, &style));
         match result {
             Some(Ok(())) => {
                 w.set_show_add_text(false);
@@ -570,7 +586,9 @@ impl Ctl {
         }
     }
 
-    /// Put the chosen signature in `target`, keeping its proportions.
+    /// Put the chosen signature in `target`, a box in view space (points from
+    /// the top left of the displayed page, `top` < `bottom` is not required),
+    /// keeping its proportions.
     pub(super) fn place_signature(&mut self, page: usize, target: Rect) {
         let Some((png, aspect)) = self.tools.signature.clone() else {
             self.window().set_show_signatures_dialog(true);
@@ -582,7 +600,9 @@ impl Ctl {
             w = h / aspect;
         }
         let (cx, cy) = target.center();
-        let rect = Rect::new(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0);
+        let rect = self
+            .transform(page)
+            .rect_from_view((cx - w / 2.0, cy - h / 2.0), (cx + w / 2.0, cy + h / 2.0));
         let result = self
             .doc
             .as_ref()
@@ -857,14 +877,12 @@ fn render_png(doc: &Document, page: usize, region: Option<Rect>) -> anyhow::Resu
     let img = match region {
         None => img,
         Some(r) => {
-            let (_, h) = doc.page_size(page)?;
+            let (vx, vy, vw, vh) = doc.page_transform(page)?.rect_to_view(r);
             let k = AI_DPI / 72.0;
-            let x = (r.left * k).max(0.0) as u32;
-            let y = ((h - r.top) * k).max(0.0) as u32;
-            let x = x.min(img.width().saturating_sub(1));
-            let y = y.min(img.height().saturating_sub(1));
-            let cw = ((r.width() * k) as u32).clamp(1, img.width() - x);
-            let ch = ((r.height() * k) as u32).clamp(1, img.height() - y);
+            let x = ((vx * k).max(0.0) as u32).min(img.width().saturating_sub(1));
+            let y = ((vy * k).max(0.0) as u32).min(img.height().saturating_sub(1));
+            let cw = ((vw * k) as u32).clamp(1, img.width() - x);
+            let ch = ((vh * k) as u32).clamp(1, img.height() - y);
             image::imageops::crop_imm(&img, x, y, cw, ch).to_image()
         }
     };
