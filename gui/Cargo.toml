@@ -19,6 +19,10 @@ serde.workspace = true
 rfd.workspace = true
 slint = { version = "1.18", features = ["raw-window-handle-06"] }
 pumapdf-core.workspace = true
+pumapdf-redact.workspace = true
+pumapdf-ai.workspace = true
+# Copy selected page text to the system clipboard.
+arboard = "3"
 glowingcat-rust-kit.workspace = true
 
 # macOS: put About and Settings in the application menu. Versions match

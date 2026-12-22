@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // PumaPDF main window: menu bar, toolbar, page thumbnails and the page view.
 
-import { Button, ScrollView, Palette, HorizontalBox, VerticalBox } from "std-widgets.slint";
-import { Theme } from "@glowingcat/theme.slint";
+import { Button, ScrollView, Palette, HorizontalBox, VerticalBox, ComboBox } from "std-widgets.slint";
+import { Theme, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
-import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog } from "dialogs.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog } from "dialogs.slint";
+export { FieldRow }
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
 export { Theme }
@@ -24,6 +25,21 @@ export struct ThumbItem {
     image: image,
     selected: bool,
 }
+
+// A rectangle drawn over the pages: 0 text selection, 1 search hit,
+// 2 current search hit, 3 redaction mark, 4 selected region (AI tools).
+// `y` is in content coordinates; `x` is from the page's left edge.
+export struct Mark {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    page-width: length,
+    kind: int,
+}
+
+// What a drag or click on a page does.
+export enum Tool { select, add-text, signature, redact }
 
 // Which page-range dialog is open.
 export enum RangeOp { none, export-png, remove, extract }
@@ -73,6 +89,41 @@ export component MainWindow inherits Window {
     out property <length> view-width: view.visible-width;
     out property <length> view-height: view.visible-height;
 
+    // ---- Tools, selection, search and redaction ----
+    in-out property <Tool> tool: Tool.select;
+    in property <[Mark]> marks;
+    in property <bool> has-selection;
+    in property <int> redact-count;
+    in-out property <bool> show-find;
+    in-out property <string> find-text;
+    in property <string> find-status;
+    property <int> drag-page: -1;
+    callback page-drag(int, length, length, length, length); // page, x0, y0, x1, y1
+    callback tool-changed(Tool);
+    callback find(string);
+    callback find-step(bool);           // backwards
+    callback mark-selection();
+    callback mark-search-hits();
+    callback clear-marks();
+    callback show-redact();
+    callback redact-ok();
+    callback show-print();
+    callback print-ok();
+    callback show-markdown();
+    callback markdown-ok();
+    callback show-form();
+    callback form-ok();
+    callback form-text-edited(int, string);
+    callback form-check-toggled(int, bool);
+    callback form-choice-picked(int, int);
+    callback show-signatures();
+    callback signature-import();
+    callback signature-delete(int);
+    callback signature-place(int);
+    callback add-text-ok();
+    callback ai-region(int);            // 0 table, 1 LaTeX, 2 OCR
+    callback result-copy();
+
     callback open-file();
     callback save();
     callback save-as();
@@ -112,6 +163,50 @@ export component MainWindow inherits Window {
     in-out property <string> split-every: "1";
     in-out property <string> split-ranges;
     in-out property <string> split-error;
+    in-out property <bool> show-add-text;
+    in-out property <string> add-text-text;
+    in-out property <int> add-text-font;
+    in-out property <string> add-text-size: "12";
+    in-out property <string> add-text-color: "000000";
+    in-out property <string> add-text-error;
+    in-out property <bool> show-signatures-dialog;
+    in property <[string]> signature-names;
+    in property <[image]> signature-previews;
+    in-out property <string> signature-new-name;
+    in-out property <string> signature-error;
+    in-out property <bool> show-form-dialog;
+    in property <[FieldRow]> form-fields;
+    in-out property <bool> form-flatten;
+    in-out property <string> form-error;
+    in-out property <bool> show-markdown-dialog;
+    in-out property <string> md-pages;
+    in-out property <bool> md-images: true;
+    in-out property <bool> md-tables: true;
+    in-out property <bool> md-ai-clean;
+    in-out property <bool> md-ai-ocr;
+    in property <bool> ai-ready;
+    in-out property <string> md-error;
+    in-out property <bool> show-print-dialog;
+    in property <[string]> printers;
+    in-out property <int> print-printer;
+    in-out property <string> print-pages: "all";
+    in-out property <string> print-copies: "1";
+    in-out property <int> print-duplex;
+    in-out property <bool> print-gray;
+    in-out property <bool> print-fit: true;
+    in-out property <string> print-error;
+    in-out property <bool> show-redact-dialog;
+    in property <int> redact-pages;
+    in-out property <bool> redact-remove-images;
+    in-out property <bool> redact-keep-metadata;
+    in-out property <bool> show-result;
+    in-out property <string> result-title;
+    in-out property <string> result-text;
+    // AI settings rows
+    in-out property <int> ai-provider;
+    in-out property <string> ai-base-url;
+    in-out property <string> ai-model;
+    in-out property <string> ai-key;
     callback range-ok();
     callback split-ok();
     callback unsaved-save();
@@ -127,12 +222,17 @@ export component MainWindow inherits Window {
     // Edit-menu broadcast to the focused text field (see the kit's ClipField).
     property <int> edit-op;
     property <int> edit-serial;
+    // Rust handles `edit` first: Copy with a page text selection and no
+    // dialog open copies the selection; otherwise it calls broadcast-edit.
     callback edit(int);
-    edit(op) => { root.edit-op = op; root.edit-serial += 1; }
+    public function broadcast-edit(op: int) { root.edit-op = op; root.edit-serial += 1; }
 
     property <bool> modal: root.show-about || root.show-splash || root.show-license
         || root.show-settings || root.show-unsaved || root.show-message
-        || root.range-op != RangeOp.none || root.split-open;
+        || root.range-op != RangeOp.none || root.split-open
+        || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
+        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result;
+    out property <bool> dialog-open: root.modal;
 
     // On macOS, About and Settings go in the application menu (see
     // macos_menu.rs) and Quit is supplied by the system.
@@ -145,6 +245,9 @@ export component MainWindow inherits Window {
             MenuItem { title: "Close"; enabled: root.doc-loaded; shortcut: @keys(Control + W); activated => { root.close-doc(); } }
             MenuSeparator {}
             MenuItem { title: "Export Pages as PNG…"; enabled: root.doc-loaded; shortcut: @keys(Control + E); activated => { root.show-range-dialog(RangeOp.export-png); } }
+            MenuItem { title: "Export as Markdown…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + E); activated => { root.show-markdown(); } }
+            MenuSeparator {}
+            MenuItem { title: "Print…"; enabled: root.doc-loaded; shortcut: @keys(Control + P); activated => { root.show-print(); } }
             if !root.is-macos: MenuSeparator {}
             if !root.is-macos: MenuItem { title: "Settings…"; activated => { root.show-settings = true; } }
             if !root.is-macos: MenuSeparator {}
@@ -156,12 +259,33 @@ export component MainWindow inherits Window {
             MenuItem { title: "Copy"; activated => { root.edit(2); } }
             MenuItem { title: "Paste"; activated => { root.edit(3); } }
             MenuItem { title: "Select All"; activated => { root.edit(4); } }
+            MenuSeparator {}
+            MenuItem { title: "Find…"; enabled: root.doc-loaded; shortcut: @keys(Control + F); activated => { root.show-find = true; } }
+            MenuItem { title: "Find Next"; enabled: root.doc-loaded; shortcut: @keys(Control + G); activated => { root.find-step(false); } }
+            MenuItem { title: "Find Previous"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + G); activated => { root.find-step(true); } }
         }
         Menu {
             title: "Pages";
             MenuItem { title: "Remove Pages…"; enabled: root.doc-loaded && root.page-count > 1; shortcut: @keys(Control + Backspace); activated => { root.show-range-dialog(RangeOp.remove); } }
             MenuItem { title: "Extract Pages to New PDF…"; enabled: root.doc-loaded; activated => { root.show-range-dialog(RangeOp.extract); } }
             MenuItem { title: "Split Document…"; enabled: root.doc-loaded; activated => { root.show-split(); } }
+        }
+        Menu {
+            title: "Tools";
+            MenuItem { title: "Select Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "1"); activated => { root.tool-changed(Tool.select); } }
+            MenuItem { title: "Add Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "2"); activated => { root.tool-changed(Tool.add-text); } }
+            MenuItem { title: "Signatures…"; enabled: root.doc-loaded; shortcut: @keys(Control + "3"); activated => { root.show-signatures(); } }
+            MenuItem { title: "Fill Form…"; enabled: root.doc-loaded; activated => { root.show-form(); } }
+            MenuSeparator {}
+            MenuItem { title: "Redact"; enabled: root.doc-loaded; shortcut: @keys(Control + "4"); activated => { root.tool-changed(Tool.redact); } }
+            MenuItem { title: "Mark Selection for Redaction"; enabled: root.has-selection; activated => { root.mark-selection(); } }
+            MenuItem { title: "Mark All Search Results for Redaction"; enabled: root.doc-loaded && root.find-text != ""; activated => { root.mark-search-hits(); } }
+            MenuItem { title: "Clear Redaction Marks"; enabled: root.redact-count > 0; activated => { root.clear-marks(); } }
+            MenuItem { title: "Apply Redactions…"; enabled: root.redact-count > 0; activated => { root.show-redact(); } }
+            MenuSeparator {}
+            MenuItem { title: "Selection as Markdown Table (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(0); } }
+            MenuItem { title: "Selection as LaTeX Formula (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(1); } }
+            MenuItem { title: "Read Selection as Text (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(2); } }
         }
         Menu {
             title: "View";
@@ -234,13 +358,54 @@ export component MainWindow inherits Window {
                     Text { text: root.zoom-percent + "%"; color: Theme.text; vertical-alignment: center; min-width: 48px; horizontal-alignment: center; }
                     Button { text: "+"; enabled: root.doc-loaded; accessible-label: "Zoom In"; clicked => { root.zoom-in(); } }
                     Button { text: "Fit Width"; enabled: root.doc-loaded; checkable: true; checked: root.fit-width; clicked => { root.zoom-fit(); } }
+                    Rectangle { width: 8px; }
+                    Button { text: "Select"; checkable: true; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
+                    Button { text: "Text"; checkable: true; checked: root.tool == Tool.add-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.add-text); } }
+                    Button { text: "Sign"; checkable: true; checked: root.tool == Tool.signature; enabled: root.doc-loaded; clicked => { root.show-signatures(); } }
+                    Button { text: "Redact"; checkable: true; checked: root.tool == Tool.redact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: "Export PNG…"; enabled: root.doc-loaded; clicked => { root.show-range-dialog(RangeOp.export-png); } }
-                    Button { text: "Split…"; enabled: root.doc-loaded; clicked => { root.show-split(); } }
-                    Button { text: "Remove Pages…"; enabled: root.doc-loaded && root.page-count > 1; clicked => { root.show-range-dialog(RangeOp.remove); } }
+                    Button { text: "Print…"; enabled: root.doc-loaded; clicked => { root.show-print(); } }
                 }
             }
             Rectangle { height: 1px; background: Theme.hairline; }
+            if root.show-find && root.doc-loaded: Rectangle {
+                background: Theme.card-bg;
+                height: find-row.preferred-height;
+                find-row := HorizontalBox {
+                    padding: 6px;
+                    Text { text: "Find"; color: Theme.text; vertical-alignment: center; }
+                    find-field := ClipField {
+                        width: 280px;
+                        text <=> root.find-text;
+                        placeholder-text: "Text to find, then Return";
+                        edit-op: root.edit-op;
+                        edit-serial: root.edit-serial;
+                        accepted => { root.find(self.text); }
+                        init => { self.focus(); }
+                    }
+                    Button { text: "◀"; accessible-label: "Find Previous"; clicked => { root.find-step(true); } }
+                    Button { text: "▶"; accessible-label: "Find Next"; clicked => { root.find-step(false); } }
+                    Text { text: root.find-status; color: Theme.muted-text; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Mark All for Redaction"; enabled: root.find-text != ""; clicked => { root.mark-search-hits(); } }
+                    Button { text: "Done"; clicked => { root.show-find = false; root.find(""); keys.focus(); } }
+                }
+            }
+            if root.redact-count > 0: Rectangle {
+                background: #b00020;
+                height: redact-row.preferred-height;
+                redact-row := HorizontalBox {
+                    padding: 6px;
+                    Text {
+                        text: root.redact-count + " area" + (root.redact-count == 1 ? "" : "s") + " marked for redaction. Nothing is removed until you apply the redactions.";
+                        color: white;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button { text: "Clear Marks"; clicked => { root.clear-marks(); } }
+                    Button { text: "Apply Redactions…"; primary: true; clicked => { root.show-redact(); } }
+                }
+            }
 
             HorizontalLayout {
                 vertical-stretch: 1;
@@ -302,7 +467,7 @@ export component MainWindow inherits Window {
                         changed content-y => { root.view-changed(); }
                         changed visible-width => { root.view-changed(); }
                         changed visible-height => { root.view-changed(); }
-                        for p in root.pages: Rectangle {
+                        for p[pi] in root.pages: Rectangle {
                             x: max(16px, (view.content-width - p.width) / 2);
                             y: p.y;
                             width: p.width;
@@ -312,6 +477,37 @@ export component MainWindow inherits Window {
                             drop-shadow-offset-y: 2px;
                             drop-shadow-color: #00000070;
                             Image { source: p.image; width: parent.width; height: parent.height; image-fit: fill; }
+                            ta := TouchArea {
+                                mouse-cursor: root.tool == Tool.select ? MouseCursor.text : MouseCursor.crosshair;
+                                pointer-event(e) => {
+                                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                        root.drag-page = pi;
+                                        keys.focus();
+                                    }
+                                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-page == pi {
+                                        root.drag-page = -1;
+                                        root.page-drag(pi, self.pressed-x, self.pressed-y, self.mouse-x, self.mouse-y);
+                                    }
+                                }
+                            }
+                            if ta.pressed && root.drag-page == pi && root.tool != Tool.add-text: Rectangle {
+                                x: min(ta.pressed-x, ta.mouse-x);
+                                y: min(ta.pressed-y, ta.mouse-y);
+                                width: abs(ta.mouse-x - ta.pressed-x);
+                                height: abs(ta.mouse-y - ta.pressed-y);
+                                border-width: 1px;
+                                border-color: root.tool == Tool.redact ? #d00000 : #2563eb;
+                                background: root.tool == Tool.redact ? #ff000030 : #2563eb20;
+                            }
+                        }
+                        for m in root.marks: Rectangle {
+                            x: max(16px, (view.content-width - m.page-width) / 2) + m.x;
+                            y: m.y;
+                            width: m.width;
+                            height: m.height;
+                            background: m.kind == 0 ? #2563eb55 : m.kind == 1 ? #facc1570 : m.kind == 2 ? #f97316a0 : m.kind == 3 ? #ff000030 : #2563eb18;
+                            border-width: m.kind == 3 || m.kind == 4 ? 2px : 0px;
+                            border-color: m.kind == 3 ? #e00000 : #2563eb;
                         }
                     }
                     if !root.doc-loaded: VerticalBox {
@@ -383,6 +579,84 @@ export component MainWindow inherits Window {
         message: root.message-text;
         ok => { root.show-message = false; keys.focus(); }
     }
+    if root.show-add-text: AddTextDialog {
+        text <=> root.add-text-text;
+        font-index <=> root.add-text-font;
+        size <=> root.add-text-size;
+        text-color <=> root.add-text-color;
+        error: root.add-text-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.add-text-ok(); }
+        cancel => { root.show-add-text = false; keys.focus(); }
+    }
+    if root.show-signatures-dialog: SignaturesDialog {
+        names: root.signature-names;
+        previews: root.signature-previews;
+        new-name <=> root.signature-new-name;
+        error: root.signature-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        import => { root.signature-import(); }
+        delete(i) => { root.signature-delete(i); }
+        place(i) => { root.signature-place(i); }
+        cancel => { root.show-signatures-dialog = false; keys.focus(); }
+    }
+    if root.show-form-dialog: FormDialog {
+        fields: root.form-fields;
+        flatten <=> root.form-flatten;
+        error: root.form-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        text-edited(i, t) => { root.form-text-edited(i, t); }
+        check-toggled(i, c) => { root.form-check-toggled(i, c); }
+        choice-picked(i, c) => { root.form-choice-picked(i, c); }
+        ok => { root.form-ok(); }
+        cancel => { root.show-form-dialog = false; keys.focus(); }
+    }
+    if root.show-markdown-dialog: MarkdownDialog {
+        page-count: root.page-count;
+        pages <=> root.md-pages;
+        images <=> root.md-images;
+        tables <=> root.md-tables;
+        ai-clean <=> root.md-ai-clean;
+        ai-ocr <=> root.md-ai-ocr;
+        ai-ready: root.ai-ready;
+        error: root.md-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.markdown-ok(); }
+        cancel => { root.show-markdown-dialog = false; keys.focus(); }
+    }
+    if root.show-print-dialog: PrintDialog {
+        printers: root.printers;
+        printer <=> root.print-printer;
+        page-count: root.page-count;
+        pages <=> root.print-pages;
+        copies <=> root.print-copies;
+        duplex <=> root.print-duplex;
+        gray <=> root.print-gray;
+        fit <=> root.print-fit;
+        error: root.print-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.print-ok(); }
+        cancel => { root.show-print-dialog = false; keys.focus(); }
+    }
+    if root.show-redact-dialog: RedactDialog {
+        mark-count: root.redact-count;
+        page-count: root.redact-pages;
+        remove-images <=> root.redact-remove-images;
+        keep-metadata <=> root.redact-keep-metadata;
+        ok => { root.redact-ok(); }
+        cancel => { root.show-redact-dialog = false; keys.focus(); }
+    }
+    if root.show-result: TextResultDialog {
+        title: root.result-title;
+        text <=> root.result-text;
+        copy => { root.result-copy(); }
+        ok => { root.show-result = false; keys.focus(); }
+    }
     if root.show-about: AboutDialog {
         app-name: "PumaPDF";
         version: root.app-version;
@@ -420,5 +694,28 @@ export component MainWindow inherits Window {
         font-size-changed(i) => { root.font-size-changed(i); }
         save => { root.settings-save(); }
         cancel => { root.settings-cancel(); }
+        card-width: 480px;
+        Text { text: "AI service (optional)"; color: Theme.text; font-weight: 700; }
+        Text { text: "Used only when you choose an AI option. The page text or images you choose are sent to this service."; color: Theme.muted-text; wrap: word-wrap; }
+        HorizontalBox {
+            padding: 0px;
+            Text { text: "Service"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
+            ComboBox { horizontal-stretch: 1; model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic"]; current-index <=> root.ai-provider; }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Text { text: "Base URL"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
+            ClipField { horizontal-stretch: 1; text <=> root.ai-base-url; placeholder-text: "default for the service"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Text { text: "Model"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
+            ClipField { horizontal-stretch: 1; text <=> root.ai-model; placeholder-text: "default for the service"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Text { text: "API key"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
+            ClipField { horizontal-stretch: 1; text <=> root.ai-key; password: true; placeholder-text: "empty: from the environment (none for Ollama)"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        }
     }
 }

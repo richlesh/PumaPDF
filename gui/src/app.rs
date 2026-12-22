@@ -19,6 +19,9 @@ use std::time::Duration;
 
 slint::include_modules!();
 
+#[path = "tools.rs"]
+mod tools;
+
 /// Pages beyond the visible band, in view heights, that are rendered ahead.
 const PRELOAD_VIEWS: f32 = 1.0;
 /// Rendered pages further than this many pages from the visible band are
@@ -40,6 +43,10 @@ enum After {
 enum TaskMsg {
     Done(String),
     Failed(String),
+    /// A verified redacted PDF, already written to the path.
+    Redacted(PathBuf, Vec<u8>),
+    /// Text to show in the result dialog: title and text.
+    Result(String, String),
 }
 
 pub struct Ctl {
@@ -64,6 +71,7 @@ pub struct Ctl {
     tasks_tx: Sender<TaskMsg>,
     tasks_rx: Receiver<TaskMsg>,
     after_unsaved: Option<After>,
+    tools: tools::ToolState,
 }
 
 type Shared = Rc<RefCell<Ctl>>;
@@ -141,6 +149,7 @@ impl Ctl {
         self.selection.clear();
         self.anchor = 0;
         self.current = 0;
+        self.tools_reset();
         self.reload_pages();
         self.window().set_scroll_y(0.0);
         self.window().set_thumbs_scroll_y(0.0);
@@ -206,6 +215,8 @@ impl Ctl {
         self.current = self.current.min(self.page_count().saturating_sub(1));
         self.push_layout_to_window();
         self.update_title();
+        self.tools.chars.clear();
+        self.rebuild_marks();
     }
 
     fn push_layout_to_window(&self) {
@@ -242,6 +253,7 @@ impl Ctl {
             self.pages.set_row_data(i, row);
         }
         self.push_layout_to_window();
+        self.rebuild_marks();
         let new_top = self.layout.ys[cur] + frac * self.layout.sizes[cur].1;
         w.set_scroll_y(-self.clamp_scroll(new_top));
         self.refresh_view();
@@ -405,6 +417,7 @@ impl Ctl {
         self.dirty = true;
         let first = list.iter().copied().min().unwrap_or(0);
         self.selection.clear();
+        self.tools_reset();
         self.reload_pages();
         self.go_to_page(first.min(self.page_count().saturating_sub(1)));
         self.set_status(&format!(
@@ -729,6 +742,14 @@ fn tick(c: &Shared) {
                 ctl.set_status("");
                 ctl.show_message("The operation failed", &m);
             }
+            TaskMsg::Redacted(path, bytes) => ctl.redacted(path, bytes),
+            TaskMsg::Result(title, text) => {
+                ctl.set_status("");
+                let w = ctl.window();
+                w.set_result_title(title.into());
+                w.set_result_text(text.into());
+                w.set_show_result(true);
+            }
         }
     }
 }
@@ -737,6 +758,7 @@ fn open_settings(ctl: &Ctl) {
     let w = ctl.window();
     w.set_settings_theme_index(if ctl.settings.theme_is_dark() { 1 } else { 0 });
     w.set_settings_font_index(ctl.settings.font_size_index());
+    ctl.show_ai_settings();
     w.set_show_settings(true);
 }
 
@@ -811,7 +833,11 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         tasks_tx,
         tasks_rx,
         after_unsaved: None,
+        tools: tools::ToolState::default(),
     }));
+    w.set_marks(c.borrow().tools.marks.clone().into());
+    c.borrow().show_ai_settings();
+    c.borrow().sync_tool_flags();
     c.borrow().update_title();
     wire(&w, &c);
     Ok((w, c))
@@ -937,6 +963,7 @@ fn wire(w: &MainWindow, c: &Shared) {
         }
         .into();
         ctl.settings.font_size = Settings::font_size_from_index(w.get_settings_font_index());
+        ctl.read_ai_settings();
         let _ = ctl.settings.save();
         apply_appearance(&w, &ctl.settings);
         w.set_show_settings(false);
@@ -947,6 +974,7 @@ fn wire(w: &MainWindow, c: &Shared) {
         apply_appearance(&w, &ctl.settings);
         w.set_settings_theme_index(if ctl.settings.theme_is_dark() { 1 } else { 0 });
         w.set_settings_font_index(ctl.settings.font_size_index());
+        ctl.show_ai_settings();
         w.set_show_settings(false);
     });
     on!(on_font_size_changed, |c, index| {
@@ -957,12 +985,151 @@ fn wire(w: &MainWindow, c: &Shared) {
         ctl.window().set_base_font_size(px);
     });
 
+    wire_tools(w, c);
+
     let close_c = c.clone();
     w.window().on_close_requested(move || {
         if ask_unsaved(&close_c, After::Quit) {
             slint::CloseRequestResponse::KeepWindowShown
         } else {
             slint::CloseRequestResponse::HideWindow
+        }
+    });
+}
+
+/// Callbacks of the page tools (see tools.rs).
+fn wire_tools(w: &MainWindow, c: &Shared) {
+    macro_rules! on {
+        ($setter:ident, |$ctl:ident $(, $arg:ident)*| $body:expr) => {{
+            let c = c.clone();
+            w.$setter(move |$($arg),*| {
+                let $ctl = &c;
+                $body
+            });
+        }};
+    }
+    on!(on_edit, |c, op| {
+        let ctl = c.borrow();
+        let w = ctl.window();
+        if op == 2 && !w.get_dialog_open() && !ctl.tools.selection_text.trim().is_empty() {
+            match tools::copy_to_clipboard(&ctl.tools.selection_text) {
+                Ok(()) => ctl.set_status("Copied the selected text"),
+                Err(e) => ctl.show_message("Could not copy", &e),
+            }
+        } else {
+            w.invoke_broadcast_edit(op);
+        }
+    });
+    on!(on_tool_changed, |c, tool| c.borrow_mut().set_tool(tool));
+    on!(on_page_drag, |c, page, x0, y0, x1, y1| c
+        .borrow_mut()
+        .page_drag(page.max(0) as usize, x0, y0, x1, y1));
+    on!(on_find, |c, q| c.borrow_mut().find(&q));
+    on!(on_find_step, |c, back| c.borrow_mut().find_step(back));
+    on!(on_mark_selection, |c| c.borrow_mut().mark_selection());
+    on!(on_mark_search_hits, |c| c.borrow_mut().mark_search_hits());
+    on!(on_clear_marks, |c| c.borrow_mut().clear_redaction_marks());
+    on!(on_show_redact, |c| {
+        let ctl = c.borrow();
+        if !ctl.tools.redact_marks.is_empty() {
+            ctl.window().set_show_redact_dialog(true);
+        }
+    });
+    on!(on_redact_ok, |c| {
+        let (start, name) = {
+            let ctl = c.borrow();
+            ctl.window().set_show_redact_dialog(false);
+            (ctl.start_dir(), format!("{} redacted.pdf", ctl.stem()))
+        };
+        if let Some(path) = pdf_dialog(start)
+            .set_title("Save the redacted PDF as")
+            .set_file_name(name)
+            .save_file()
+        {
+            c.borrow().apply_redactions(path);
+        }
+    });
+    on!(on_add_text_ok, |c| c.borrow_mut().add_text_ok());
+    on!(on_show_signatures, |c| {
+        let ctl = c.borrow();
+        ctl.refresh_signatures();
+        let w = ctl.window();
+        w.set_signature_error(SharedString::new());
+        w.set_show_signatures_dialog(true);
+    });
+    on!(on_signature_import, |c| {
+        let picked = rfd::FileDialog::new()
+            .set_title("Choose a scan or photo of your signature")
+            .add_filter("Image", &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"])
+            .pick_file();
+        if let Some(path) = picked {
+            c.borrow_mut().import_signature(&path);
+        }
+    });
+    on!(on_signature_delete, |c, i| c
+        .borrow_mut()
+        .delete_signature(i.max(0) as usize));
+    on!(on_signature_place, |c, i| c
+        .borrow_mut()
+        .choose_signature(i.max(0) as usize));
+    on!(on_show_form, |c| c.borrow_mut().open_form());
+    on!(on_form_text_edited, |c, i, t| c.borrow_mut().form_edit(
+        i.max(0) as usize,
+        pumapdf_core::forms::FieldValue::Text(t.to_string())
+    ));
+    on!(on_form_check_toggled, |c, i, on| c.borrow_mut().form_edit(
+        i.max(0) as usize,
+        pumapdf_core::forms::FieldValue::Checked(on)
+    ));
+    on!(on_form_choice_picked, |c, i, k| c
+        .borrow_mut()
+        .form_choice(i.max(0) as usize, k.max(0) as usize));
+    on!(on_form_ok, |c| c.borrow_mut().apply_form());
+    on!(on_show_markdown, |c| {
+        let ctl = c.borrow();
+        let w = ctl.window();
+        w.set_md_pages(ctl.default_range(format!("1-{}", ctl.page_count())).into());
+        w.set_md_error(SharedString::new());
+        w.set_show_markdown_dialog(true);
+    });
+    on!(on_markdown_ok, |c| {
+        let w = c.borrow().window();
+        let count = c.borrow().page_count();
+        let pages = match pages::parse_page_ranges(&w.get_md_pages(), count) {
+            Ok(p) => p,
+            Err(e) => return w.set_md_error(e.to_string().into()),
+        };
+        w.set_show_markdown_dialog(false);
+        let (start, name) = {
+            let ctl = c.borrow();
+            (
+                ctl.path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(Path::to_path_buf)),
+                format!("{}.textbundle", ctl.stem()),
+            )
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save the Markdown TextBundle as")
+            .set_file_name(name);
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(mut path) = dialog.save_file() {
+            if path.extension().map_or(true, |e| e != "textbundle") {
+                path.set_extension("textbundle");
+            }
+            c.borrow().export_markdown(pages, path);
+        }
+    });
+    on!(on_show_print, |c| c.borrow_mut().open_print());
+    on!(on_print_ok, |c| c.borrow_mut().print_ok());
+    on!(on_ai_region, |c, what| c.borrow().ai_region(what));
+    on!(on_result_copy, |c| {
+        let ctl = c.borrow();
+        let text = ctl.window().get_result_text().to_string();
+        if let Err(e) = tools::copy_to_clipboard(&text) {
+            ctl.show_message("Could not copy", &e);
         }
     });
 }
@@ -1195,6 +1362,206 @@ mod tests {
         open_path(&c, path);
         assert!(w.get_show_message());
         assert!(!w.get_doc_loaded());
+    }
+
+    /// Pixel position on `page` of the point (`x`, `y`) in PDF points.
+    fn px(c: &Shared, page: usize, x: f32, y: f32) -> (f32, f32) {
+        let ctl = c.borrow();
+        let k = ctl.layout.sizes[page].0 / ctl.page_pts[page].0;
+        (x * k, (ctl.page_pts[page].1 - y) * k)
+    }
+
+    /// Drag on `page` between two points given in PDF points.
+    fn drag(w: &MainWindow, c: &Shared, page: usize, a: (f32, f32), b: (f32, f32)) {
+        let (x0, y0) = px(c, page, a.0, a.1);
+        let (x1, y1) = px(c, page, b.0, b.1);
+        w.invoke_page_drag(page as i32, x0, y0, x1, y1);
+    }
+
+    fn wait_task(c: &Shared) -> TaskMsg {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(m) = c.borrow().tasks_rx.try_recv() {
+                return m;
+            }
+            assert!(std::time::Instant::now() < deadline, "no task result");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn dragging_over_text_selects_it_and_draws_the_selection() {
+        let (w, c, _dir, _) = with_doc(2);
+        drag(&w, &c, 0, (60.0, 730.0), (250.0, 690.0));
+        assert_eq!(c.borrow().tools.selection_text.trim(), "Page 1");
+        assert!(w.get_has_selection());
+        let kinds: Vec<i32> = (0..w.get_marks().row_count())
+            .map(|i| w.get_marks().row_data(i).unwrap().kind)
+            .collect();
+        assert!(kinds.contains(&tools::MARK_SELECTION) && kinds.contains(&tools::MARK_REGION));
+        // A click clears it.
+        drag(&w, &c, 0, (300.0, 300.0), (300.0, 300.0));
+        assert!(!w.get_has_selection());
+        assert_eq!(w.get_marks().row_count(), 0);
+    }
+
+    #[test]
+    fn find_counts_hits_and_steps_through_them() {
+        let (w, c, _dir, _) = with_doc(3);
+        w.invoke_find("page".into());
+        assert_eq!(w.get_find_status(), "1 of 3");
+        w.invoke_find_step(false);
+        assert_eq!(w.get_find_status(), "2 of 3");
+        w.invoke_find_step(true);
+        w.invoke_find_step(true);
+        assert_eq!(w.get_find_status(), "3 of 3");
+        assert_eq!(c.borrow().tools.hits.len(), 3);
+        w.invoke_find("nothing like this".into());
+        assert_eq!(w.get_find_status(), "Not found");
+    }
+
+    #[test]
+    fn redacting_search_hits_saves_a_verified_file_without_the_text() {
+        let (w, c, dir, _) = with_doc(3);
+        w.set_find_text("Page 2".into());
+        w.invoke_mark_search_hits();
+        assert_eq!(w.get_redact_count(), 1);
+        assert_eq!(w.get_redact_pages(), 1);
+        // Drawing a box and clicking it removes it again.
+        w.invoke_tool_changed(Tool::Redact);
+        drag(&w, &c, 0, (300.0, 300.0), (400.0, 200.0));
+        assert_eq!(w.get_redact_count(), 2);
+        drag(&w, &c, 0, (350.0, 250.0), (350.0, 250.0));
+        assert_eq!(w.get_redact_count(), 1);
+        let out = dir.path().join("out.pdf");
+        c.borrow().apply_redactions(out.clone());
+        match wait_task(&c) {
+            TaskMsg::Redacted(path, bytes) => c.borrow_mut().redacted(path, bytes),
+            TaskMsg::Failed(m) => panic!("{m}"),
+            _ => panic!("unexpected message"),
+        }
+        let saved = Document::open(&out).unwrap();
+        assert_eq!(saved.page_count(), 3);
+        assert!(!saved.page_text(1).unwrap().contains("Page 2"));
+        assert!(saved.page_text(0).unwrap().contains("Page 1"));
+        assert_eq!(
+            w.get_doc_title(),
+            "out.pdf",
+            "the redacted file is now open"
+        );
+        assert_eq!(w.get_redact_count(), 0);
+    }
+
+    #[test]
+    fn add_text_puts_text_where_clicked() {
+        let (w, c, _dir, _) = with_doc(1);
+        w.invoke_tool_changed(Tool::AddText);
+        drag(&w, &c, 0, (100.0, 400.0), (100.0, 400.0));
+        assert!(w.get_show_add_text());
+        w.set_add_text_text("Hello stamp".into());
+        w.set_add_text_color("zz".into());
+        w.invoke_add_text_ok();
+        assert!(w.get_add_text_error().contains("hex"));
+        w.set_add_text_color("1a4fd0".into());
+        w.invoke_add_text_ok();
+        assert!(!w.get_show_add_text());
+        assert!(w.get_dirty());
+        let doc = c.borrow().doc.clone().unwrap();
+        let chars = doc.lock().unwrap().chars(0).unwrap();
+        let h = chars.iter().find(|ch| ch.ch == 'H').expect("stamped text");
+        assert!(
+            (h.rect.left - 100.0).abs() < 3.0 && (h.rect.top - 400.0).abs() < 3.0,
+            "{:?}",
+            h.rect
+        );
+    }
+
+    #[test]
+    fn placing_a_signature_keeps_its_proportions() {
+        let (w, c, _dir, _) = with_doc(1);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            10,
+            image::Rgba([0, 0, 0, 255]),
+        ))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+        c.borrow_mut().set_tool(Tool::Signature);
+        c.borrow_mut().tools.signature = Some((png.into_inner(), 0.25));
+        drag(&w, &c, 0, (100.0, 300.0), (300.0, 100.0));
+        assert!(w.get_dirty());
+        let img = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .render(0, 1.0)
+            .unwrap();
+        // 200 pt wide box -> 200 x 50 image centered at y = 200 pt.
+        assert_eq!(
+            img.get_pixel(200, 792 - 200).0[0],
+            0,
+            "inside the signature"
+        );
+        assert_eq!(
+            img.get_pixel(200, 792 - 240).0[0],
+            255,
+            "above it stays white"
+        );
+    }
+
+    #[test]
+    fn the_form_dialog_fills_fields() {
+        let (w, c) = window();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("form.pdf");
+        std::fs::write(&path, pumapdf_core::document::testing::form_pdf_bytes()).unwrap();
+        open_path(&c, path);
+        w.invoke_show_form();
+        assert!(w.get_show_form_dialog());
+        let rows = w.get_form_fields();
+        let name = (0..rows.row_count())
+            .find(|&i| rows.row_data(i).unwrap().name == "name")
+            .unwrap();
+        let agree = (0..rows.row_count())
+            .find(|&i| rows.row_data(i).unwrap().name == "agree")
+            .unwrap();
+        w.invoke_form_text_edited(name as i32, "Grace".into());
+        w.invoke_form_check_toggled(agree as i32, true);
+        w.invoke_form_ok();
+        assert!(!w.get_show_form_dialog(), "{}", w.get_form_error());
+        assert!(w.get_dirty());
+        let fields = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .form_fields()
+            .unwrap();
+        let get = |n: &str| fields.iter().find(|f| f.name == n).unwrap().value.clone();
+        assert_eq!(get("name").as_deref(), Some("Grace"));
+        assert!(get("agree").is_some());
+    }
+
+    #[test]
+    fn ai_settings_round_trip_and_enable_the_ai_tools() {
+        let (w, c) = window();
+        assert!(
+            !w.get_ai_ready()
+                || std::env::var("OPENAI_API_KEY").is_ok()
+                || std::env::var("PUMAPDF_AI_KEY").is_ok()
+        );
+        w.set_ai_provider(0);
+        w.set_ai_base_url("http://localhost:11434/v1".into());
+        w.set_ai_model("llava".into());
+        c.borrow_mut().read_ai_settings();
+        assert!(w.get_ai_ready());
+        assert_eq!(c.borrow().settings.ai.model, "llava");
     }
 
     #[test]

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // PumaPDF's own dialogs, styled like the GlowingCatRustKit dialogs.
 
-import { Button, ComboBox, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { Button, ComboBox, CheckBox, TextEdit, ScrollView, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
 import { Theme, DialogScrim, ClipField } from "@glowingcat/theme.slint";
 
 component Card inherits Rectangle {
     in property <length> card-width: 420px;
     width: card-width;
-    height: col.preferred-height + 32px;
+    height: col.preferred-height;
     background: Theme.card-bg;
     border-radius: 10px;
     border-width: 1px;
@@ -190,6 +190,337 @@ export component UnsavedDialog inherits DialogScrim {
             Button { text: "Don't Save"; clicked => { root.discard(); } }
             Button { text: "Cancel"; clicked => { root.cancel(); } }
             Button { text: "Save"; primary: true; clicked => { root.save(); } }
+        }
+    }
+}
+
+// ---- Stage 2-5 dialogs ---------------------------------------------------
+
+// Free text to stamp at the clicked point.
+export component AddTextDialog inherits DialogScrim {
+    in-out property <string> text;
+    in-out property <int> font-index;
+    in-out property <string> size: "12";
+    in-out property <string> text-color: "000000";
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Add Text"; }
+        Hint { text: "The text is drawn with its first line starting at the point you clicked. Press Return for a new line."; }
+        te := TextEdit {
+            height: 90px;
+            text <=> root.text;
+            wrap: no-wrap;
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Font"; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["Helvetica", "Helvetica Bold", "Times", "Times Bold", "Courier"];
+                current-index <=> root.font-index;
+            }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Size (pt)"; }
+            ClipField { horizontal-stretch: 1; text <=> root.size; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+            Label { text: "Color (hex)"; min-width: 70px; }
+            ClipField { horizontal-stretch: 1; text <=> root.text-color; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Add"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+    init => { te.focus(); }
+}
+
+// The saved signatures: import, delete, and choose one to place.
+export component SignaturesDialog inherits DialogScrim {
+    in property <[string]> names;
+    in property <[image]> previews;
+    in-out property <int> current: -1;
+    in-out property <string> new-name;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback import();
+    callback delete(int);
+    callback place(int);
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        card-width: 460px;
+        Title { text: "Signatures"; }
+        Hint { text: "Import a scan or photo of your signature on white paper; the white background becomes transparent. Choose Place, then drag a box on the page."; }
+        if root.names.length == 0: Text { text: "No saved signatures yet."; color: Theme.muted-text; horizontal-alignment: center; }
+        for n[i] in root.names: Rectangle {
+            height: 64px;
+            border-radius: 6px;
+            background: i == root.current ? Theme.highlight : Theme.window-bg;
+            HorizontalBox {
+                padding: 6px;
+                Rectangle {
+                    width: 160px;
+                    background: white;
+                    Image { source: root.previews[i]; width: parent.width; height: parent.height; image-fit: contain; }
+                }
+                Text { text: n; color: i == root.current ? Theme.highlight-text : Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: "Place"; primary: true; clicked => { root.place(i); } }
+                Button { text: "Delete"; clicked => { root.delete(i); } }
+            }
+            TouchArea { clicked => { root.current = i; } }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Name"; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.new-name;
+                placeholder-text: "Name for the next import";
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+            }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Import from Image…"; clicked => { root.import(); } }
+            Button { text: "Close"; clicked => { root.cancel(); } }
+        }
+    }
+}
+
+// One form field row. kind: 0 text, 1 checkbox, 2 choice, 3 not editable.
+export struct FieldRow {
+    name: string,
+    kind-label: string,
+    kind: int,
+    page: int,
+    value: string,
+    checked: bool,
+    options: [string],
+    choice: int,
+    read-only: bool,
+}
+
+export component FormDialog inherits DialogScrim {
+    in property <[FieldRow]> fields;
+    in-out property <bool> flatten;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback text-edited(int, string);
+    callback check-toggled(int, bool);
+    callback choice-picked(int, int);
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        card-width: 620px;
+        Title { text: "Fill Form"; }
+        if root.fields.length == 0: Text { text: "This document has no form fields. Use Add Text to type on the page instead."; color: Theme.muted-text; wrap: word-wrap; }
+        if root.fields.length > 0: ScrollView {
+            height: min(420px, root.fields.length * 40px + 8px);
+            VerticalLayout {
+                spacing: 4px;
+                for f[i] in root.fields: HorizontalLayout {
+                    spacing: 8px;
+                    height: 36px;
+                    Text { text: f.name; color: Theme.text; width: 190px; vertical-alignment: center; overflow: elide; }
+                    Text { text: f.kind-label + " · p" + f.page; color: Theme.muted-text; width: 110px; vertical-alignment: center; overflow: elide; }
+                    if f.kind == 0 && !f.read-only: ClipField {
+                        horizontal-stretch: 1;
+                        text: f.value;
+                        edit-op: root.edit-op;
+                        edit-serial: root.edit-serial;
+                        edited => { root.text-edited(i, self.text); }
+                    }
+                    if f.kind == 1 && !f.read-only: CheckBox {
+                        horizontal-stretch: 1;
+                        checked: f.checked;
+                        toggled => { root.check-toggled(i, self.checked); }
+                    }
+                    if f.kind == 2 && !f.read-only: ComboBox {
+                        horizontal-stretch: 1;
+                        model: f.options;
+                        current-index: f.choice;
+                        selected => { root.choice-picked(i, self.current-index); }
+                    }
+                    if f.kind == 3 || f.read-only: Text {
+                        horizontal-stretch: 1;
+                        text: f.read-only ? f.value + " (read-only)" : "(not editable here)";
+                        color: Theme.muted-text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        CheckBox { text: "Flatten: draw the values into the page and remove the fields"; checked <=> root.flatten; }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Apply"; primary: true; enabled: root.fields.length > 0; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// Export as Markdown (.textbundle).
+export component MarkdownDialog inherits DialogScrim {
+    in property <int> page-count;
+    in-out property <string> pages;
+    in-out property <bool> images: true;
+    in-out property <bool> tables: true;
+    in-out property <bool> ai-clean;
+    in-out property <bool> ai-ocr;
+    in property <bool> ai-ready;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Export as Markdown"; }
+        Hint { text: "Writes a .textbundle folder with text.md and the page images in assets/."; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Pages"; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.pages;
+                placeholder-text: "e.g. 1-3,5 (1–" + root.page-count + ")";
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+            }
+        }
+        CheckBox { text: "Include images"; checked <=> root.images; }
+        CheckBox { text: "Detect tables"; checked <=> root.tables; }
+        CheckBox { text: "Clean up the text with AI"; checked <=> root.ai-clean; enabled: root.ai-ready; }
+        CheckBox { text: "Read pages without text (scans) with AI"; checked <=> root.ai-ocr; enabled: root.ai-ready; }
+        if !root.ai-ready: Hint { text: "Set up an AI service in Settings to use the AI options. They send the page text or images to that service."; }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Export…"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+}
+
+export component PrintDialog inherits DialogScrim {
+    in property <[string]> printers;
+    in-out property <int> printer;
+    in property <int> page-count;
+    in-out property <string> pages;
+    in-out property <string> copies: "1";
+    in-out property <int> duplex;
+    in-out property <bool> gray;
+    in-out property <bool> fit: true;
+    in property <string> error;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        Title { text: "Print"; }
+        if root.printers.length == 0: Text { text: "No printers were found."; color: Theme.error-text; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Printer"; }
+            ComboBox { horizontal-stretch: 1; model: root.printers; current-index <=> root.printer; }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Pages"; }
+            ClipField {
+                horizontal-stretch: 1;
+                text <=> root.pages;
+                placeholder-text: "all, or e.g. 1-3,5 (1–" + root.page-count + ")";
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+            }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Copies"; }
+            ClipField { horizontal-stretch: 1; text <=> root.copies; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Two-sided"; }
+            ComboBox { horizontal-stretch: 1; model: ["Off", "Long edge", "Short edge"]; current-index <=> root.duplex; }
+        }
+        CheckBox { text: "Grayscale"; checked <=> root.gray; }
+        CheckBox { text: "Scale to fit the paper"; checked <=> root.fit; }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Print"; primary: true; enabled: root.printers.length > 0; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// Confirm applying the redaction marks.
+export component RedactDialog inherits DialogScrim {
+    in property <int> mark-count;
+    in property <int> page-count;
+    in-out property <bool> remove-images;
+    in-out property <bool> keep-metadata;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        card-width: 460px;
+        Title { text: "Apply Redactions"; }
+        Text {
+            text: root.mark-count + " area" + (root.mark-count == 1 ? "" : "s") + " on " + root.page-count + " page" + (root.page-count == 1 ? "" : "s") + " will be removed: the text, the image pixels and the drawings under them are deleted from the file, and black bars are drawn in their place.";
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Hint { text: "The result is saved as a new PDF and checked: PumaPDF reopens it and fails if any redacted text can still be found. This cannot be undone in the new file."; }
+        CheckBox { text: "Remove whole images that a mark touches"; checked <=> root.remove-images; }
+        CheckBox { text: "Keep the document information (title, author)"; checked <=> root.keep-metadata; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Redact and Save As…"; primary: true; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// Shows text produced for the user (AI results) with a Copy button.
+export component TextResultDialog inherits DialogScrim {
+    in property <string> title;
+    in-out property <string> text;
+    callback copy();
+    callback ok();
+    dismiss => { root.ok(); }
+    Card {
+        card-width: 560px;
+        Title { text: root.title; }
+        TextEdit { height: 260px; text <=> root.text; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Copy"; clicked => { root.copy(); } }
+            Button { text: "Close"; primary: true; clicked => { root.ok(); } }
         }
     }
 }
