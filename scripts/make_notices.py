@@ -29,6 +29,23 @@ out = ["# Third-Party Notices", "",
 for f in [pdfium / "LICENSE"] + sorted((pdfium / "licenses").iterdir()):
     title = "pdfium-binaries" if f.name == "LICENSE" else f.stem
     out += [f"### {title}", "", "```text", f.read_text(errors="replace").strip(), "```", ""]
+mupdf = root / "vendor-crates/mupdf-sys/mupdf"
+if mupdf.is_dir():
+    out += ["## MuPDF", "",
+            "PumaPDF's redaction uses MuPDF (https://mupdf.com), (C) Artifex Software, Inc.,",
+            "licensed under the GNU Affero General Public License v3.0 (the same license as",
+            "PumaPDF; see LICENSE). The MuPDF source code PumaPDF was built from is in the",
+            "PumaPDF source repository under vendor-crates/mupdf-sys. MuPDF includes the",
+            "libraries whose licenses follow.", ""]
+    # Libraries left out of PumaPDF's MuPDF build (features off).
+    unused = {"curl", "freeglut", "leptonica", "tesseract", "zint", "zxing-cpp"}
+    for lib in sorted(d for d in (mupdf / "thirdparty").iterdir() if d.name not in unused):
+        files = [f for f in sorted(lib.iterdir()) if f.is_file()
+                 and f.name.upper().startswith(("LICENSE", "COPYING", "LICENCE"))]
+        if lib.name == "libjpeg":
+            files = [f for f in [lib / "README"] if f.is_file()]
+        for f in files[:1]:
+            out += [f"### {lib.name}", "", "```text", f.read_text(errors="replace").strip(), "```", ""]
 out += ["## Rust crates", "", "| Crate | Version | License |", "|---|---|---|"]
 out += [f"| {n} | {v} | {l} |" for (n, v), l in sorted(crates.items())]
 out.append("")
