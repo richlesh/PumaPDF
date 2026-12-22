@@ -10,6 +10,7 @@ use pumapdf_ai::{AiClient, AiConfig};
 use pumapdf_core::markdown::MarkdownOptions;
 use pumapdf_core::print::{self, Duplex, PrintJob};
 use pumapdf_core::{pages, textbundle, Document, FieldValue, FormField, Rect, TextStyle};
+use pumapdf_redact::{RedactArea, RedactOptions};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -185,6 +186,44 @@ enum Command {
         rect: String,
         image: PathBuf,
     },
+    /// Remove text, images and vector art under areas, then check the result.
+    ///
+    /// Black bars are drawn over the areas. The output file is written only
+    /// if verification passes.
+    Redact {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Redact every occurrence of this text (repeatable).
+        #[arg(long = "text", value_name = "STR")]
+        texts: Vec<String>,
+        /// Redact a box: `page:left,bottom,right,top` in points from the
+        /// bottom left, page numbered from 1 (repeatable).
+        #[arg(long = "area", value_name = "PAGE:L,B,R,T", value_parser = parse_area)]
+        areas: Vec<RedactArea>,
+        /// Keep document info, XMP, bookmarks, attachments and the like.
+        #[arg(long)]
+        keep_metadata: bool,
+    },
+}
+
+/// `page:l,b,r,t` with a one-based page, as a zero-based [`RedactArea`].
+fn parse_area(s: &str) -> Result<RedactArea, String> {
+    let bad = || format!("expected page:left,bottom,right,top, got {s:?}");
+    let (page, nums) = s.split_once(':').ok_or_else(bad)?;
+    let page: usize = page.trim().parse().map_err(|_| bad())?;
+    let n: Vec<f32> = nums
+        .split(',')
+        .map(|v| v.trim().parse::<f32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| bad())?;
+    match (page, n.as_slice()) {
+        (1.., &[l, b, r, t]) if n.iter().all(|v| v.is_finite()) => Ok(RedactArea {
+            page: page - 1,
+            rects: vec![Rect::new(l, b, r, t).normalized()],
+        }),
+        _ => Err(bad()),
+    }
 }
 
 fn parse_rect(s: &str) -> Result<Rect> {
@@ -537,6 +576,53 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             doc.save(&output)?;
             lines.push(output.display().to_string());
         }
+        Command::Redact {
+            input,
+            output,
+            texts,
+            areas,
+            keep_metadata,
+        } => {
+            if texts.is_empty() && areas.is_empty() {
+                anyhow::bail!("nothing to redact: give --text or --area");
+            }
+            let doc = open(&input)?;
+            // An encrypted file is redacted from its decrypted copy.
+            let bytes = if cli.password.is_some() {
+                doc.to_bytes()?
+            } else {
+                std::fs::read(&input).with_context(|| format!("read {}", input.display()))?
+            };
+            let mut areas = areas;
+            for text in &texts {
+                let found = pumapdf_redact::find_text_areas(&doc, &[text])?;
+                if found.is_empty() {
+                    anyhow::bail!("the text {text:?} was not found, nothing was written");
+                }
+                areas.extend(found);
+            }
+            let options = RedactOptions {
+                sanitize: !keep_metadata,
+                texts: texts.clone(),
+                ..Default::default()
+            };
+            let redacted = pumapdf_redact::redact_with_report(&bytes, &areas, &options)?;
+            // Only the typed strings are searched for in the output. Text read
+            // from --area boxes may be a common word that rightly appears
+            // elsewhere; the character and render checks cover those boxes.
+            let report = pumapdf_redact::verify(&redacted.bytes, &areas, &texts)?;
+            report
+                .ensure()
+                .context("verification failed, nothing was written")?;
+            let tmp = output.with_extension("pdf.pumapdf-tmp");
+            std::fs::write(&tmp, &redacted.bytes)?;
+            std::fs::rename(&tmp, &output).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
+            let rects: usize = areas.iter().map(|a| a.rects.len()).sum();
+            lines.push(output.display().to_string());
+            lines.push(format!("Redacted {rects} area(s); verification passed"));
+        }
     }
     Ok(lines)
 }
@@ -643,6 +729,17 @@ mod tests {
     fn form_file(dir: &Path) -> String {
         let path = dir.join("form.pdf");
         std::fs::write(&path, pumapdf_core::document::testing::form_pdf_bytes()).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn secret_file(dir: &Path, metadata: bool) -> String {
+        use pumapdf_redact::testing::*;
+        let mut bytes = secret_line_pdf();
+        if metadata {
+            bytes = with_secret_metadata(&bytes);
+        }
+        let path = dir.join("secret.pdf");
+        std::fs::write(&path, bytes).unwrap();
         path.to_string_lossy().into_owned()
     }
 
@@ -827,6 +924,86 @@ mod tests {
             png.to_str().unwrap()
         ])
         .is_err());
+    }
+
+    #[test]
+    fn redact_by_text_removes_it_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = secret_file(dir.path(), true);
+        let out = dir.path().join("out.pdf");
+        let lines = cli(&[
+            "redact",
+            &input,
+            "-o",
+            out.to_str().unwrap(),
+            "--text",
+            "123-45-6789",
+        ])
+        .unwrap();
+        assert!(lines[1].contains("verification passed"), "{lines:?}");
+        let text = Document::open(&out).unwrap().page_text(0).unwrap();
+        assert!(!text.contains("123-45-6789") && text.contains("tomorrow please"));
+    }
+
+    #[test]
+    fn redact_by_area_works_without_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = secret_file(dir.path(), false);
+        let out = dir.path().join("out.pdf");
+        // The whole second line (baseline 650).
+        cli(&[
+            "redact",
+            &input,
+            "-o",
+            out.to_str().unwrap(),
+            "--area",
+            "1:60,645,400,665",
+        ])
+        .unwrap();
+        let text = Document::open(&out).unwrap().page_text(0).unwrap();
+        assert!(!text.contains("Nothing") && text.contains("123-45-6789"));
+    }
+
+    #[test]
+    fn a_failed_verification_leaves_no_output_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = secret_file(dir.path(), true);
+        let out = dir.path().join("out.pdf");
+        // Keeping the metadata keeps the secret in the info dictionary.
+        let err = cli(&[
+            "redact",
+            &input,
+            "-o",
+            out.to_str().unwrap(),
+            "--text",
+            "123-45-6789",
+            "--keep-metadata",
+        ])
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("verification failed"),
+            "{err:#}"
+        );
+        assert!(!out.exists());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "no temp file"
+        );
+    }
+
+    #[test]
+    fn redact_needs_a_target_and_a_text_that_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = secret_file(dir.path(), false);
+        let out = dir.path().join("out.pdf");
+        let out = out.to_str().unwrap();
+        assert!(cli(&["redact", &input, "-o", out]).is_err());
+        let err = cli(&["redact", &input, "-o", out, "--text", "nope"]).unwrap_err();
+        assert!(err.to_string().contains("not found"), "{err}");
+        assert!(cli(&["redact", &input, "-o", out, "--area", "0:1,2,3,4"]).is_err());
+        assert!(cli(&["redact", &input, "-o", out, "--area", "1:1,2,3"]).is_err());
+        assert!(!Path::new(out).exists());
     }
 
     #[test]

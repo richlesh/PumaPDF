@@ -84,14 +84,49 @@ Copy and search highlight, and the Export to Markdown menu item.
 
 ### 4. Redaction
 
+Engine (done, `redact/`, crate `pumapdf-redact`; CLI `pumapdf redact`):
+
+- **Decision: MuPDF through the `mupdf` crate (0.8.0, bundled MuPDF 1.27.2
+  C sources), in its own crate so `pumapdf-core` stays PDFium-only.** It
+  builds here (macOS arm64, about 15 s). `mupdf` exposes redaction directly
+  (`PdfPage::add_redact_annotation`, `apply_redactions_with_options` with
+  `PdfRedactOptions`: black boxes, image pixels or removal, line art
+  removed if covered, text removed), so no binding of C functions through
+  `mupdf-sys` was needed. A PDFium implementation would have to rewrite text
+  objects glyph by glyph and decode and repaint images; MuPDF does this in
+  its content-stream filter. Only `base14-fonts` is enabled, so there is no
+  JavaScript, HTML, OCR or fontconfig dependency.
+- Build requirements of `mupdf-sys`: a C toolchain with `make`, and libclang
+  for bindgen. x86_64 and aarch64 Linux use the Makefile through `cc`, so
+  `cross` for aarch64 Linux needs `clang` and `libclang-dev` added to the
+  container's `pre-build` in `Cross.toml`. x86_64 Windows MSVC uses
+  `msbuild` and MuPDF's `mupdf.sln` and is supported. **aarch64 Windows
+  MSVC is not supported by `mupdf-sys` 0.8.0** (its `msbuild.rs` accepts
+  only Win32 and x64); see the decisions needed below. Not built here: no
+  `cross`, Docker, or MSVC on this machine.
+- API: `redact(bytes, &[RedactArea], &RedactOptions) -> Result<Vec<u8>>`,
+  `redact_with_report` (also returns the redacted strings),
+  `verify(bytes, &areas, &strings) -> Result<VerifyReport>`,
+  `find_text_areas(&Document, &[strings])`, `redacted_fragments`.
+- Output is a full rewrite (not incremental, garbage level 4). Sanitizing
+  drops the info dictionary, XMP, page and catalog metadata and thumbnails,
+  embedded files and JavaScript names, open actions and additional actions,
+  annotations under an area or repeating redacted text, file attachment
+  annotations, form fields under an area or holding redacted text, and
+  bookmarks whose title contains redacted text.
+- Limits: areas are in unrotated PDF user space; text fragments shorter than
+  3 characters only match whole bookmark titles and are not searched for in
+  verification; the raw-byte scan finds strings stored contiguously or in
+  one TJ array, not text drawn as separate strings or glyph by glyph
+  (the PDFium text check covers those); JavaScript inside
+  link or widget actions is not removed unless the annotation is.
+
+GUI (not done, the parent integrates it):
+
 - Select text (stage 2 selection) or draw boxes; marks are shown before
   they are applied.
-- Apply with MuPDF's redaction: text under the box is removed from the
-  content stream, images are blanked under the box, and a black bar is
-  drawn.
-- Save as a full rewrite, never an incremental update, and remove
-  metadata, XMP, annotations, bookmarks, thumbnails, attachments and form
-  values that contain the redacted text.
+- Apply with `pumapdf_redact::redact`, then `verify`; fail the save if
+  verification fails.
 - Verification: reopen the saved file with PDFium, extract all text,
   annotations and metadata, and fail the save if any redacted string (or
   its normalized form) is still present; also render each redacted box and

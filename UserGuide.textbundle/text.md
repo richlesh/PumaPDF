@@ -203,6 +203,23 @@ pumapdf markdown report.pdf                   # report.textbundle next to the PD
 
 Add `--password <password>` for an encrypted PDF. Run `pumapdf <command> --help` for every option.
 
+### Redacting from the Command Line
+
+`pumapdf redact` removes content for good: text, image pixels and vector shapes under the chosen areas are deleted from the page, and a black bar is drawn in their place. A redaction that only lays a black box over the text leaves the text in the file; this one does not.
+
+```bash
+pumapdf redact report.pdf -o clean.pdf --text "123-45-6789"
+pumapdf redact report.pdf -o clean.pdf --text "Acme Corp" --text "Jane Roe"
+pumapdf redact report.pdf -o clean.pdf --area 2:72,600,300,640
+```
+
+- `--text STR` redacts every occurrence of the text (any letter case) on every page. It can be given several times. If the text is not found, nothing is written.
+- `--area PAGE:LEFT,BOTTOM,RIGHT,TOP` redacts a box. The page is numbered from 1; the numbers are points (1/72 inch) measured from the bottom left corner of the page. It can be given several times.
+- Unless you add `--keep-metadata`, the document information, XMP metadata, page thumbnails, attached files, JavaScript, annotations under the areas, and the bookmarks and form field values that repeat redacted text are removed too.
+- The file is always rewritten in full, with unused objects dropped, so the old content is not hiding in an earlier revision.
+
+After redacting, the tool reopens the new file and checks it: none of the `--text` strings may appear in the page text, annotations, form values, metadata, bookmarks or the file's bytes; no visible character may sit inside an area; and each area must render black. If any check fails, the command exits with an error and writes no file.
+
 | System | Where the tool is |
 |--------|-------------------|
 | macOS | `PumaPDF.app/Contents/Resources/bin/pumapdf`. To use it from any folder, link it onto your PATH, for example `ln -s /Applications/PumaPDF.app/Contents/Resources/bin/pumapdf /usr/local/bin/pumapdf`. |

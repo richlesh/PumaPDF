@@ -49,6 +49,14 @@ impl Rect {
         )
     }
 
+    /// Whether the two rectangles overlap with a non-zero area.
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.bottom < other.top
+            && other.bottom < self.top
+    }
+
     /// Whether the point lies inside or on the edge.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.left && x <= self.right && y >= self.bottom && y <= self.top
