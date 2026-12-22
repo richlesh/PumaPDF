@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PumaPDF
+Comment=View and edit PDF documents
+Exec=pumapdf-gui %f
+Icon=pumapdf
+Terminal=false
+Categories=Office;Graphics;Viewer;
+MimeType=application/pdf;
