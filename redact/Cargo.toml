@@ -1,0 +1,23 @@
+[package]
+name = "pumapdf-redact"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Redaction for PumaPDF: removes content under areas with MuPDF, then verifies with PDFium"
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+image.workspace = true
+pdfium-render.workspace = true
+pumapdf-core.workspace = true
+# Only the bundled base 14 font metrics are needed. Every other default
+# feature (JavaScript, HTML, EPUB, OCR, brotli, system fonts) stays off to
+# keep the MuPDF build small and free of extra system libraries.
+mupdf = { version = "0.8", default-features = false, features = ["base14-fonts"] }
+
+[dev-dependencies]
+tempfile.workspace = true
