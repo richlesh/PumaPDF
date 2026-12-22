@@ -31,13 +31,27 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # build-essential (make, gcc) and libclang-dev are for mupdf-sys (MuPDF + bindgen).
       - name: Install Linux GUI deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libfontconfig-dev \
+          sudo apt-get install -y build-essential libclang-dev libfontconfig-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libxkbcommon-dev
+
+      # mupdf-sys runs bindgen, which needs libclang. The Windows runners ship
+      # LLVM; point bindgen at it, installing LLVM only if it is missing.
+      # (MuPDF itself is built with MSBuild from the preinstalled Visual Studio.)
+      - name: Set LIBCLANG_PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path "$llvm\libclang.dll")) {
+            choco install llvm --no-progress -y
+          }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # gui/src/license.rs holds the license salt and is git-ignored, so it's
       # absent on a fresh checkout. build.rs regenerates it for `cargo build`,

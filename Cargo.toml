@@ -34,3 +34,9 @@ glowingcat-rust-kit-build = { git = "https://github.com/richlesh/GlowingCatRustK
 opt-level = 3
 lto = "thin"
 strip = true
+
+# mupdf-sys 0.8.0 with two build-script patches (see vendor-crates/mupdf-sys/PATCHES.md):
+# builds in a space-free dir when OUT_DIR contains whitespace, and builds
+# MuPDF for Windows ARM64. (`/vendor/` is git-ignored, hence vendor-crates.)
+[patch.crates-io]
+mupdf-sys = { path = "vendor-crates/mupdf-sys" }
