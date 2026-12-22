@@ -224,7 +224,7 @@ PumaPDF then checks the new file: it reopens it and fails, without saving, if an
 Options:
 
 - **Remove whole images that a mark touches** deletes such images instead of blacking out only the covered part.
-- Rotated pages are not supported yet.
+- Rotated pages are supported; the marks follow the page as shown.
 
 ### Exporting as Markdown
 
@@ -257,6 +257,10 @@ Nothing is sent until you choose an AI option, and then only the text or page im
 - **Read Selection as Text (AI)** reads text from a scanned or image-only region.
 
 The result opens in a window with a **Copy** button. Check AI results before relying on them.
+
+### Protected PDFs
+
+When you open a PDF that needs a password, PumaPDF asks for it. While the document is open you can use every tool on it. **Save** writes it protected again with the same password (encrypted with AES-256). A separate owner password the file may have had is replaced by the open password. **Redact** and the export, split and extract commands write files without a password.
 
 ### Saving and Unsaved Changes
 
@@ -411,7 +415,7 @@ PumaPDF is built with Rust, Slint and PDFium, the PDF engine used by Google Chro
 
 | Problem | What to do |
 |---------|-----------|
-| "This PDF is password protected" | PumaPDF cannot open encrypted PDFs in the window yet. The command-line tool accepts `--password`. |
+| "Password Required" | The PDF is protected. Type its password; the command-line tool takes `--password`. |
 | "could not load the PDFium library" | The PDF engine is missing from the installation. Reinstall PumaPDF. If you built it yourself, run `scripts/fetch_pdfium.sh`, or set `PUMAPDF_PDFIUM_DIR` to the folder that holds the library. |
 | Pages look blurry for a moment after zooming | PumaPDF shows the previous rendering stretched until the sharp one is ready. |
 | Remove Pages says the PDF needs at least one page | You asked to remove every page. Leave at least one. |

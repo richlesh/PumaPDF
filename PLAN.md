@@ -169,14 +169,19 @@ search hits, applied to a new file that is verified before it is written;
 Fill Form, Signatures, Export as Markdown (with the AI options), Print, and
 the AI region tools (table, LaTeX, OCR); AI service settings in Settings.
 
+Rotated pages: `core::view::PageTransform` maps page space to the page as
+shown, so selection, marks, redaction, added text and signatures follow
+`/Rotate`, and added text and images are drawn upright.
+
+Protected PDFs: the GUI asks for the password, edits a decrypted copy, and
+saves with the same password (MuPDF, AES-256). The Markdown converter and
+table detection still assume unrotated text.
+
 Open items:
-- Page rotation (`/Rotate`) is not mapped for selection, marks, stamps or
-  redaction; such pages need a transform from view to PDF space.
 - Interactive drag selection was tested through the UI test harness only, not
   with a real mouse (the screen was locked during the session).
 - Windows ARM64 MuPDF build and the `cross` aarch64 Linux build are written
   but have not run in CI yet.
-- Password-protected PDFs still open only in the CLI.
 - Screenshots for the new user guide sections.
 
 ### 6. Platforms
