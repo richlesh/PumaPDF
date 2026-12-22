@@ -1,0 +1,296 @@
+<div style="float: left;margin-right:10pt;">
+
+![](assets/app_icon_256.png){width=256}
+
+</div>
+
+# PumaPDF User Guide
+
+**Version 0.1.0**
+
+PumaPDF is a cross-platform PDF viewer and page editor for Linux, macOS, and Windows. View documents with page thumbnails, export pages as PNG images, split a document into several files, extract pages to a new PDF, and remove pages. Text extraction, form filling, signatures and true redaction are planned for later versions.
+
+---
+
+<div style="clear: left;">
+
+## Table of Contents
+
+- [Getting Started](#getting-started)
+- [The Main Window](#the-main-window)
+- [Menus](#menus)
+- [Features](#features)
+- [File Locations](#file-locations)
+- [Platform Support](#platform-support)
+- [Troubleshooting](#troubleshooting)
+- [License Key](#license-key)
+- [License](#license)
+
+---
+
+## Getting Started
+
+When you launch PumaPDF, it shows an empty window with an **Open…** button. Click it, or choose **File > Open…** (**Cmd+O** on macOS, **Ctrl+O** on Windows and Linux), and pick a PDF. The document opens at **Fit Width**, so the widest page fills the window.
+
+You can also open a PDF from the command line:
+
+```bash
+pumapdf-gui ~/Documents/report.pdf
+```
+
+---
+
+## The Main Window
+
+![The main window](assets/main_window.png)
+
+### The Toolbar
+
+| Control | What it does |
+|---------|--------------|
+| **Open…** | Opens a PDF. If the open document has unsaved changes, PumaPDF asks first. |
+| **Save** | Saves the open document. It is active only when there are unsaved changes. |
+| **◀** and **▶** | Go to the previous and next page. |
+| **Page N of M** | The current page, which is the page at the top part of the view. |
+| **−**, **+** and the percentage | Zoom out and in. 100% shows a page at its printed size on a 96 DPI screen. |
+| **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming with **−** or **+** turns it off. |
+| **Export PNG…** | Saves pages as PNG images. See [Exporting Pages as PNG](#exporting-pages-as-png). |
+| **Split…** | Saves the document as several PDFs. See [Splitting a Document](#splitting-a-document). |
+| **Remove Pages…** | Deletes pages from the open document. See [Removing Pages](#removing-pages). |
+
+### The Page Thumbnails
+
+The column on the left shows a thumbnail of every page. The current page has a light background, and selected pages are highlighted.
+
+- **Click** a thumbnail to go to that page and select it.
+- **Cmd-click** (macOS) or **Ctrl-click** (Windows and Linux) adds a page to the selection or removes it.
+- **Shift-click** selects every page from the last clicked page to this one.
+
+The page tools start with the selected pages filled in.
+
+### The Page View
+
+Pages are shown one below the other. Scroll with the mouse wheel, the trackpad or the scroll bars, or use the keyboard:
+
+| Key | Action |
+|-----|--------|
+| **Page Down** or **Space** | Scroll down one screen |
+| **Page Up** | Scroll up one screen |
+| **Down Arrow** and **Up Arrow** | Scroll a little |
+| **Right Arrow** and **Left Arrow** | Next and previous page |
+| **Home** and **End** | First and last page |
+
+### The Status Bar
+
+The bar at the bottom shows the page count and the result of the last operation, such as "Exported 11 PNG files to …".
+
+---
+
+## Menus
+
+PumaPDF uses a native application menu. On macOS the application menu is named **PumaPDF**. On Windows and Linux, About is in the **Help** menu, and Settings and Quit are in the **File** menu.
+
+| Menu | Items |
+|------|-------|
+| **PumaPDF** (macOS) | About PumaPDF, Settings… (**Cmd+,**), Quit |
+| **File** | Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
+| **Edit** | Cut, Copy, Paste and Select All, for the text fields in dialogs |
+| **Pages** | Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
+| **View** | Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
+| **Help** | License Key…. On Windows and Linux also About PumaPDF. |
+
+---
+
+## Features
+
+### Page Ranges
+
+The page tools ask for pages as a page range. Page numbers start at 1, and parts are separated by commas:
+
+| You type | Pages (in a 10-page document) |
+|----------|-------------------------------|
+| `3` | 3 |
+| `1-3,5` | 1, 2, 3 and 5 |
+| `8-` | 8, 9 and 10 |
+| `-2` | 1 and 2 |
+| `all`, or nothing | every page |
+
+If a range is wrong, for example a page that does not exist, the dialog says so and stays open.
+
+### Exporting Pages as PNG
+
+![Export Pages as PNG](assets/export_png_dialog.png)
+
+1. Choose **File > Export Pages as PNG…** or click **Export PNG…**.
+2. Enter the pages and the resolution in dots per inch (18 to 1200). 150 DPI suits the screen, 300 DPI suits printing. PumaPDF remembers the resolution you used last.
+3. Click **Export…** and choose a folder.
+
+Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on, numbered by its page number in the document. Form fields and annotations are included, on a white background.
+
+### Splitting a Document
+
+![Split Document](assets/split_dialog.png)
+
+1. Choose **Pages > Split Document…** or click **Split…**.
+2. Choose how to split:
+   - **Every N pages**: each file gets N pages, and the last file gets what is left. With 1, every page becomes its own PDF.
+   - **At page ranges**: one file per range, with ranges separated by semicolons, for example `1-3; 4-9; 10-`.
+3. Click **Split…** and choose a folder.
+
+The parts are saved as `<document>-part01.pdf`, `<document>-part02.pdf` and so on. The open document is not changed.
+
+### Extracting Pages to a New PDF
+
+Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where to save. The pages are copied in the order you give, so `3,1` puts page 3 first, and a page can be listed more than once. The open document is not changed.
+
+### Removing Pages
+
+1. Select the pages in the thumbnails, or note their numbers.
+2. Choose **Pages > Remove Pages…** or click **Remove Pages…**, and check the pages.
+3. Click **Remove**.
+
+The pages are removed from the open document, and the title bar shows **Edited**. Choose **File > Save** to replace the file, or **File > Save As…** to keep the original. A PDF needs at least one page, so PumaPDF does not remove every page.
+
+### Saving and Unsaved Changes
+
+**Save** writes the whole document to a new file next to the original and then replaces it, so a failed save leaves the original file unchanged. If you open another file, close the document or quit with unsaved changes, PumaPDF asks whether to **Save**, **Don't Save** or **Cancel**.
+
+### Settings
+
+Open **Settings…** from the **PumaPDF** menu on macOS or the **File** menu on Windows and Linux.
+
+| Setting | Choices |
+|---------|---------|
+| **Theme** | Light or Dark. The change shows at once; **Cancel** undoes it. |
+| **Font Size** | System, Small, Medium or Large, for the text of the window and dialogs |
+
+### The Command-Line Tool
+
+The `pumapdf` tool does the same page operations without the window:
+
+```bash
+pumapdf info report.pdf                       # page count and page sizes
+pumapdf png report.pdf -p 1-3 -d 300          # PNG files next to the PDF
+pumapdf png report.pdf -o ~/Desktop/pages     # every page, to a folder
+pumapdf split report.pdf -e 1                 # one PDF per page
+pumapdf split report.pdf -r "1-3;4-"          # one PDF per range
+pumapdf extract report.pdf -p 5,1 -o out.pdf  # pages 5 and 1 into a new PDF
+pumapdf remove report.pdf -p 2 -o out.pdf     # without -o, the input is replaced
+```
+
+Add `--password <password>` for an encrypted PDF. Run `pumapdf <command> --help` for every option.
+
+| System | Where the tool is |
+|--------|-------------------|
+| macOS | `PumaPDF.app/Contents/Resources/bin/pumapdf`. To use it from any folder, link it onto your PATH, for example `ln -s /Applications/PumaPDF.app/Contents/Resources/bin/pumapdf /usr/local/bin/pumapdf`. |
+| Windows | Next to `pumapdf-gui.exe`. The installer can add it to PATH. |
+| Linux | `/usr/bin/pumapdf` (`.deb` and `.rpm`), or in the folder you unpacked the `.tar.gz` into |
+
+---
+
+## File Locations
+
+| File | Location | Purpose |
+|------|----------|---------|
+| Settings | `~/.config/glowingcat/pumapdf-settings.json` (Windows: `.config\glowingcat\pumapdf-settings.json` in your user folder) | Theme, font size, the last folder used, the PNG resolution and the saved license |
+| PDFium library (macOS) | `PumaPDF.app/Contents/Frameworks/libpdfium.dylib` | The PDF engine |
+| PDFium library (Windows) | `pdfium.dll` next to `pumapdf-gui.exe` | The PDF engine |
+| PDFium library (Linux) | `/usr/lib/pumapdf/libpdfium.so`, or next to `pumapdf-gui` in the `.tar.gz` | The PDF engine |
+
+Deleting the settings file resets all settings, including the saved license.
+
+---
+
+## Platform Support
+
+| Platform | Status |
+|----------|--------|
+| macOS (Apple Silicon ARM64) | Full support |
+| Windows (x64 and ARM64) | Full support |
+| Linux (x64 and ARM64) | Full support |
+
+PumaPDF is built with Rust, Slint and PDFium, the PDF engine used by Google Chrome. Intel Macs can run the ARM64 build under Rosetta 2.
+
+### Platform-Specific Notes
+
+**macOS:**
+- The application menu bar is in the system menu bar.
+- About, Settings and Quit are in the **PumaPDF** menu.
+
+**Windows and Linux:**
+- The menu bar is at the top of the window. About is in the **Help** menu, and Settings and Quit are in the **File** menu.
+
+---
+
+## Troubleshooting
+
+| Problem | What to do |
+|---------|-----------|
+| "This PDF is password protected" | PumaPDF cannot open encrypted PDFs in the window yet. The command-line tool accepts `--password`. |
+| "could not load the PDFium library" | The PDF engine is missing from the installation. Reinstall PumaPDF. If you built it yourself, run `scripts/fetch_pdfium.sh`, or set `PUMAPDF_PDFIUM_DIR` to the folder that holds the library. |
+| Pages look blurry for a moment after zooming | PumaPDF shows the previous rendering stretched until the sharp one is ready. |
+| Remove Pages says the PDF needs at least one page | You asked to remove every page. Leave at least one. |
+| Save fails | Check that you can write to the folder, and that no other program has the file locked. Use **Save As…** to save somewhere else. |
+
+### Feature Requests and Bug Reporting
+
+You may report issues and request new features using our [GitHub issue tracker](https://github.com/richlesh/PumaPDF/issues).
+
+---
+
+## License Key
+
+PumaPDF is free and open source software (GNU Affero General Public License v3.0). A license key is optional. It supports the continued development of the software, and entering one removes the registration reminders: the splash screen shown when the app starts and the reminder that appears every 10th time you open a document while the app is unlicensed.
+
+### How to Obtain a License Key
+
+1. Open the purchase page in your web browser. You can reach it from the **License Key** dialog (click the link **Donate at Glowing Cat Software to get a license key.**).
+2. Complete the purchase using **the email address you want the key tied to**. The key is generated from that address, so use one you can still find later.
+3. Keep the license key you receive and the email address you used. Together they are your license.
+
+The key is **16 characters** (letters and digits), usually written in four groups of four: `XXXX-XXXX-XXXX-XXXX`.
+
+### Entering Your License Key
+
+1. Choose **Help > License Key…**.
+2. Type or paste the **email address** you used for the purchase into the first field.
+3. Type or paste the **16-character license key** into the second field. You can paste it with or without dashes, in upper or lower case. The dialog adds the dashes and capital letters for you.
+4. When the email and key match, the **Save** button becomes active. Click **Save**. The registration reminder is gone from now on, and **About** shows that the app is licensed.
+
+![License Key dialog](assets/LicenseKeyDialog.png)
+
+Use **Cancel** to close the dialog without saving.
+
+The email address is not case-sensitive and extra spaces before or after it are ignored. Your license key is checked on your own computer, so no internet connection is needed to enter it.
+
+### Where Your License Is Stored
+
+Your email address and license key are saved in the settings file (see [File Locations](#file-locations)). To move a license to another computer, enter the same email and key there. To remove a license from this computer, delete the license entries from the settings file while the app is closed (or delete the settings file, which also resets your other settings).
+
+### Troubleshooting the License Dialog
+
+| Problem | What to do |
+|---------|-----------|
+| **Save** stays gray | The email and key do not match. Check that the email is exactly the address used for the purchase, and that the key has 16 characters. |
+| Pasted key looks different | That is normal: the dialog removes characters that are not letters or digits, makes letters uppercase, and adds a dash after every fourth character. |
+| The reminder still appears after saving | Close and reopen the app, then open **About** to confirm it says the app is licensed. Re-enter the email and key if it does not. |
+| The license is gone after reinstalling or on a new computer | Settings live in your home folder, not in the app. Enter the same email and key again. |
+| You cannot find your key | Search your mailbox for the purchase receipt. If it is not there, contact Glowing Cat Software at [glowingcatsoftware.com](https://glowingcatsoftware.com) or through the [GitHub issue tracker](https://github.com/richlesh/PumaPDF/issues). |
+
+### Why Support Open Source?
+
+PumaPDF is released under the GNU Affero General Public License v3.0, which means it is free to use, study, modify, and share. Open source software like this is often maintained by small teams or individuals who rely on community support to keep improving it.
+
+Purchasing a license key, even though the software is free, directly funds:
+
+- **Ongoing development**: new features, platform support, and other enhancements
+- **Bug fixes and maintenance**: keeping the app stable across macOS, Windows, and Linux
+- **Long-term sustainability**: ensuring the project remains actively maintained
+
+If PumaPDF is useful to you, considering a license purchase is a meaningful way to help sustain the open source ecosystem.
+
+---
+
+## License
+
+PumaPDF is © 2026 Glowing Cat Software, released under the GNU Affero General Public License v3.0 or later. The source code is at [github.com/richlesh/PumaPDF](https://github.com/richlesh/PumaPDF). PumaPDF includes PDFium (BSD-3-Clause) and other third-party software; their licenses are in `THIRD_PARTY_NOTICES.md`, which ships with every installation.

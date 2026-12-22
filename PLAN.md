@@ -1,0 +1,94 @@
+# PumaPDF Plan
+
+PumaPDF is a Rust + Slint PDF viewer and editor for Linux (x64, ARM64), macOS
+(ARM64) and Windows (x64, ARM64), licensed AGPL-3.0-or-later.
+
+## Decisions
+
+- **Engine:** PDFium through `pdfium-render` for rendering, text, images,
+  forms and page edits. The binary comes from
+  [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), pinned in
+  `scripts/fetch_pdfium.sh` to the build matching the crate's `pdfium_XXXX`
+  feature, and ships beside the executables.
+- **MuPDF for redaction (stage 4):** PumaPDF is AGPL, so MuPDF's AGPL license
+  is compatible. Its redaction removes text, image pixels and vector content
+  under a box from the content stream, which is the hard part to write on
+  PDFium. It is added only for stage 4, through the `mupdf` crate.
+- **Shared code:** GlowingCatRustKit 2.0.0 (GPL-3.0-or-later, which combines
+  with AGPL-3.0 under section 13 of both) provides settings, license keys,
+  theme, font size, OS colors and the About, Splash, License and Settings
+  dialogs. Slint is used under its GPL-3.0 option (or its royalty-free
+  license).
+- **Build workflows:** `ci.yml` and `release.yml` come from CompareCaracal,
+  the source of the kit's planned reusable `rust-app-ci.yml` and
+  `rust-app-release.yml` (kit PLAN §4.9). When the kit publishes those,
+  replace both files with calls to them, adding a PDFium step.
+- **AI:** any feature that sends document content to a model is optional,
+  off by default, and works on a page or a selected region the user chooses.
+
+## Stages
+
+### 1. Viewer, PNG export, split and remove — done (0.1.0)
+
+- `pumapdf-core`: PDFium loading and search paths, page-range parsing,
+  render, PNG export, remove, extract and split, atomic save.
+- `pumapdf` CLI: `info`, `png`, `split`, `extract`, `remove`.
+- GUI: continuous page view rendered on a background thread, thumbnails with
+  multi-select, zoom steps and Fit Width, page tools, unsaved-changes prompt,
+  kit dialogs and macOS application menu.
+- Packaging and workflows for all five targets; User Guide.
+
+Known gaps: password-protected PDFs open only in the CLI; macOS "Open With"
+on a cold launch needs a launcher like CompareCaracal's `launch` crate; the
+app icon is a placeholder.
+
+### 2. Text extraction, selection, images to Markdown
+
+- Character boxes from PDFium (`PdfPageText::chars`) drive text selection
+  and Copy in the page view.
+- Export to `<name>.textbundle`: `text.md` with headings and paragraphs
+  rebuilt from font size, weight and line spacing; images saved to
+  `assets/` and linked in place; `info.json`.
+- Optional LLM clean-up of the Markdown: fix line wraps and hyphenation,
+  reading order in columns, headings and lists, and OCR of scanned pages
+  (a page with no text layer is sent as an image). Uses the AIChat settings
+  the other Glowing Cat apps use. Shows a diff before applying.
+
+### 3. Forms, free text and signatures
+
+- AcroForm fields through `pdfium-render`'s form API: list, fill, check,
+  choose, and flatten on save if asked.
+- Free text at a click position for PDFs without fields (font, size, color).
+- Signature images: a saved library of transparent PNGs, placed, moved and
+  scaled on the page as image objects.
+
+### 4. Redaction
+
+- Select text (stage 2 selection) or draw boxes; marks are shown before
+  they are applied.
+- Apply with MuPDF's redaction: text under the box is removed from the
+  content stream, images are blanked under the box, and a black bar is
+  drawn.
+- Save as a full rewrite, never an incremental update, and remove
+  metadata, XMP, annotations, bookmarks, thumbnails, attachments and form
+  values that contain the redacted text.
+- Verification: reopen the saved file with PDFium, extract all text,
+  annotations and metadata, and fail the save if any redacted string (or
+  its normalized form) is still present; also render each redacted box and
+  check it is solid black.
+
+### 5. Printing, tables and formulas
+
+- Printing: a PumaPDF dialog (printer, pages, copies) that sends the PDF to
+  the system (`lp` on macOS and Linux, a print verb or rendered pages on
+  Windows).
+- Tables to Markdown: cluster text by position, use ruling lines from path
+  objects, emit pipe tables; LLM fallback for borderless tables.
+- Formulas to Markdown: a vision model on a selected region, emitted as
+  `$…$` or `$$…$$`.
+
+### 6. Platforms
+
+Built and packaged in `release.yml` from stage 1: Linux x64 and ARM64
+(`.deb`, `.rpm`, `.tar.gz`), macOS ARM64 (`.dmg`), Windows x64 and ARM64
+(Inno Setup). Each stage is checked on all five before release.
