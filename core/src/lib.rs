@@ -13,14 +13,19 @@
 
 pub mod document;
 pub mod engine;
+pub mod forms;
 pub mod markdown;
 pub mod pages;
 pub mod print;
+pub mod signatures;
+pub mod stamp;
 pub mod text;
 pub mod textbundle;
 
 pub use document::Document;
+pub use forms::{FieldKind, FieldValue, FormField};
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
+pub use stamp::TextStyle;
 pub use text::{CharBox, Rect, TextLine, Word};
 
 /// PumaPDF's errors.
@@ -44,6 +49,20 @@ pub enum Error {
     BundleExists(std::path::PathBuf),
     #[error("image error: {0}")]
     Image(#[from] image::ImageError),
+    #[error("no form field named {0:?}")]
+    NoSuchField(String),
+    #[error("form field {0:?} is read-only")]
+    FieldReadOnly(String),
+    #[error("cannot set form field {field:?}: {reason}")]
+    BadFieldValue { field: String, reason: String },
+    #[error("{0}")]
+    BadStamp(String),
+    #[error("invalid signature name {0:?}")]
+    BadSignatureName(String),
+    #[error("no saved signature named {0:?}")]
+    NoSuchSignature(String),
+    #[error("the image has no dark content to use as a signature")]
+    BlankSignature,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

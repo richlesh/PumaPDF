@@ -232,6 +232,23 @@ The bundle holds `text.md`, `info.json` and an `assets/` folder. What the conver
 - Each image on a page is saved as `assets/page3-img1.png` and linked where it sits among the text.
 
 An existing bundle that has files in it is not touched unless you add `--overwrite`; that replaces `text.md`, `info.json` and `assets/` and leaves any other file in the folder. Scanned pages have no text to read, so they give no output until the OCR step of a later release.
+### Forms, Text and Signature Images from the Command Line
+
+These commands never change the input file; they write a new PDF with `-o`. Page numbers start at 1. Positions are in points (72 per inch), measured from the bottom left corner of the page.
+
+```bash
+pumapdf fields form.pdf                       # page, kind, name, value and options of every field
+pumapdf fields form.pdf --json                # the same as JSON, for scripts
+pumapdf fill form.pdf -o out.pdf name="Ada Lovelace" agree=yes country=France size=large
+pumapdf fill form.pdf -o out.pdf --flatten name="Ada"   # also draw the values into the page and remove the fields
+pumapdf add-text in.pdf -o out.pdf --page 1 --x 72 --y 700 --size 14 --color 0033aa --text "Line one\nLine two"
+pumapdf add-image in.pdf -o out.pdf --page 1 --rect 72,100,222,160 signature.png
+```
+
+- **Fields.** `fill` takes `NAME=VALUE` pairs. A checkbox takes `yes`/`no`, `true`/`false`, `on`/`off` or `1`/`0`. A combo or list box takes the option text, and a radio group the export value shown in the `fields` list. A read-only field, a signature field, a push button or an option that does not exist is an error, and then nothing is written. The saved values show in other PDF viewers.
+- **Not supported.** XFA forms (Adobe LiveCycle) and form JavaScript (calculations and validation) are ignored, and signature fields cannot be signed. Flattening also removes page links and other annotations.
+- **Text.** `--font` is `helvetica`, `times` or `courier`, each with an optional `-bold`, `-italic` or `-bolditalic` suffix, or the path of a `.ttf` file, which is embedded in the PDF (needed for characters outside Western European text). `\n` in `--text` starts a new line, spaced by `--line-spacing` times the size (default 1.2).
+- **Images.** `add-image` stretches the PNG to the `--rect left,bottom,right,top`, so pick a rectangle with the image's proportions. A transparent PNG, such as a signature, lets the page show through.
 
 ---
 
