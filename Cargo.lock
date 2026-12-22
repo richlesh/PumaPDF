@@ -3888,6 +3888,7 @@ dependencies = [
  "anyhow",
  "clap",
  "pumapdf-core",
+ "pumapdf-redact",
  "tempfile",
 ]
 
