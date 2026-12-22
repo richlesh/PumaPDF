@@ -5,7 +5,8 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pumapdf_core::{pages, Document};
+use pumapdf_core::markdown::MarkdownOptions;
+use pumapdf_core::{pages, textbundle, Document};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -34,6 +35,30 @@ enum Command {
         /// Output folder (default: next to the input).
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+    /// Print the text of pages in reading order.
+    Text {
+        input: PathBuf,
+        /// Pages to read (default: all).
+        #[arg(short, long, default_value = "all")]
+        pages: String,
+    },
+    /// Convert pages to Markdown in a .textbundle folder, or print it.
+    Markdown {
+        input: PathBuf,
+        /// Pages to convert (default: all).
+        #[arg(short, long, default_value = "all")]
+        pages: String,
+        /// The .textbundle folder to write (default: <name>.textbundle next
+        /// to the input).
+        #[arg(short, long, conflicts_with = "stdout")]
+        out: Option<PathBuf>,
+        /// Print the Markdown instead of writing a bundle (images are left out).
+        #[arg(long)]
+        stdout: bool,
+        /// Replace an existing non-empty bundle.
+        #[arg(long, conflicts_with = "stdout")]
+        overwrite: bool,
     },
     /// Split into several PDFs, either every N pages or at given ranges.
     Split {
@@ -116,6 +141,35 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             let dir = out_dir(&input, out);
             for f in doc.export_png(&pages, dpi, &dir, &stem(&input))? {
                 lines.push(f.display().to_string());
+            }
+        }
+        Command::Text { input, pages: spec } => {
+            let doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            let texts = pages
+                .iter()
+                .map(|&p| doc.plain_text(p))
+                .collect::<Result<Vec<_>, _>>()?;
+            lines.push(texts.join("\n\n"));
+        }
+        Command::Markdown {
+            input,
+            pages: spec,
+            out,
+            stdout,
+            overwrite,
+        } => {
+            let doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            let md = doc.markdown(&pages, &MarkdownOptions { images: !stdout })?;
+            if stdout {
+                lines.push(md.text.trim_end().to_string());
+            } else {
+                let bundle = out.unwrap_or_else(|| {
+                    out_dir(&input, None).join(format!("{}.textbundle", stem(&input)))
+                });
+                textbundle::write_textbundle(&bundle, &md, overwrite)?;
+                lines.push(bundle.display().to_string());
             }
         }
         Command::Split {
@@ -239,6 +293,68 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(page_numbers(&Document::open(&output).unwrap()), vec![4, 2]);
+    }
+
+    fn report(dir: &Path) -> String {
+        use pumapdf_core::document::testing::{pdf_with, Item};
+        let path = dir.join("report.pdf");
+        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            4,
+            4,
+            image::Rgba([0, 0, 255, 255]),
+        ));
+        pdf_with(vec![vec![
+            Item::text(72.0, 700.0, 24.0, "Title").bold(),
+            Item::text(72.0, 660.0, 11.0, "Body text of the report here."),
+            Item::Image {
+                x: 72.0,
+                y: 500.0,
+                w: 50.0,
+                h: 50.0,
+                image,
+            },
+        ]])
+        .save(&path)
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn text_prints_lines_in_reading_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = cli(&["text", &report(dir.path()), "-p", "1"]).unwrap();
+        assert_eq!(out, vec!["Title\nBody text of the report here."]);
+        assert!(cli(&["text", &report(dir.path()), "-p", "2"]).is_err());
+    }
+
+    #[test]
+    fn markdown_writes_a_bundle_next_to_the_input_and_refuses_to_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = report(dir.path());
+        let out = cli(&["markdown", &input]).unwrap();
+        let bundle = dir.path().join("report.textbundle");
+        assert_eq!(out, vec![bundle.display().to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("text.md")).unwrap(),
+            "# Title\n\nBody text of the report here.\n\n![](assets/page1-img1.png)\n"
+        );
+        assert!(bundle.join("assets/page1-img1.png").is_file());
+        assert!(bundle.join("info.json").is_file());
+        let err = cli(&["markdown", &input]).unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        cli(&["markdown", &input, "--overwrite"]).unwrap();
+        let custom = dir.path().join("x.textbundle");
+        cli(&["markdown", &input, "-o", custom.to_str().unwrap()]).unwrap();
+        assert!(custom.join("text.md").is_file());
+    }
+
+    #[test]
+    fn markdown_to_stdout_has_no_image_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = cli(&["markdown", &report(dir.path()), "--stdout"]).unwrap();
+        assert_eq!(out, vec!["# Title\n\nBody text of the report here."]);
+        assert!(!dir.path().join("report.textbundle").exists());
+        assert!(cli(&["markdown", &report(dir.path()), "--stdout", "--overwrite"]).is_err());
     }
 
     #[test]
