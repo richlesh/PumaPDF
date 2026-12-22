@@ -17,6 +17,7 @@
 
 mod apply;
 mod find;
+pub mod protect;
 mod sanitize;
 pub mod testing;
 mod verify;
@@ -96,6 +97,8 @@ pub enum Error {
     BadArea { page: usize },
     #[error("verification failed: {0}")]
     Verify(String),
+    #[error("the password is not correct")]
+    WrongPassword,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
