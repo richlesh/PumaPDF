@@ -158,7 +158,8 @@ fn check_area(doc: &Document, area: &RedactArea, report: &mut VerifyReport) -> R
     let place = area.page + 1;
 
     for ch in page.text()?.chars().iter() {
-        if ch.is_generated().unwrap_or(false) || ch.unicode_char().is_none_or(char::is_whitespace) {
+        if ch.is_generated().unwrap_or(false) || ch.unicode_char().map_or(true, char::is_whitespace)
+        {
             continue;
         }
         let Ok(b) = ch.loose_bounds() else { continue };
@@ -272,7 +273,7 @@ fn string_groups(bytes: &[u8]) -> Vec<Vec<u8>> {
                         .filter(|b| !b.is_ascii_whitespace())
                         .collect();
                     if hex.iter().all(u8::is_ascii_hexdigit) {
-                        let mut v: Vec<u8> = hex
+                        let v: Vec<u8> = hex
                             .chunks(2)
                             .map(|c| {
                                 let s = std::str::from_utf8(c).unwrap_or("0");

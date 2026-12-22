@@ -246,7 +246,7 @@ fn bad_areas_are_refused() {
 #[test]
 fn annotations_that_overlap_or_repeat_the_secret_are_dropped() {
     use mupdf::pdf::{PdfAnnotationType, PdfDocument, PdfPage, PdfWriteOptions};
-    let mut doc = PdfDocument::from_bytes(&secret_line_pdf()).unwrap();
+    let doc = PdfDocument::from_bytes(&secret_line_pdf()).unwrap();
     {
         let mut page: PdfPage = doc.load_page(0).unwrap().try_into().unwrap();
         // Page space is top-down: y 100 is near the top. The secret line is

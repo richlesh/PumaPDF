@@ -151,7 +151,7 @@ fn mentions(text: impl AsRef<str>, strings: &[String]) -> bool {
 /// match as a substring).
 fn mentions_exact(text: &str, strings: &[String]) -> bool {
     let n = normalize(text);
-    !n.is_empty() && strings.iter().any(|s| *s == n)
+    !n.is_empty() && strings.contains(&n)
 }
 
 fn overlap(a: &mupdf::Rect, b: &mupdf::Rect) -> bool {
