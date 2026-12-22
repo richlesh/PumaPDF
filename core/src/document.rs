@@ -53,7 +53,7 @@ impl Document {
         self.doc.pages().len().max(0) as usize
     }
 
-    fn check_page(&self, page: usize) -> Result<PdfPageIndex> {
+    pub(crate) fn check_page(&self, page: usize) -> Result<PdfPageIndex> {
         let count = self.page_count();
         if page >= count {
             return Err(Error::NoSuchPage {
@@ -64,7 +64,7 @@ impl Document {
         Ok(page as PdfPageIndex)
     }
 
-    fn page(&self, page: usize) -> Result<PdfPage<'static>> {
+    pub(crate) fn page(&self, page: usize) -> Result<PdfPage<'static>> {
         Ok(self.doc.pages().get(self.check_page(page)?)?)
     }
 
@@ -219,6 +219,141 @@ pub mod testing {
                     PdfPoints::new(24.0),
                 )
                 .expect("text");
+        }
+        doc
+    }
+
+    /// One thing to draw on a page of [`pdf_with`].
+    pub enum Item {
+        Text {
+            x: f32,
+            y: f32,
+            size: f32,
+            text: String,
+            bold: bool,
+            italic: bool,
+        },
+        /// An image scaled to `w` x `h` points with its corner at `x`, `y`.
+        Image {
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+            image: image::DynamicImage,
+        },
+    }
+
+    impl Item {
+        /// Regular Helvetica text with its baseline at `y`.
+        pub fn text(x: f32, y: f32, size: f32, text: &str) -> Item {
+            Item::Text {
+                x,
+                y,
+                size,
+                text: text.into(),
+                bold: false,
+                italic: false,
+            }
+        }
+
+        pub fn bold(self) -> Item {
+            match self {
+                Item::Text {
+                    x,
+                    y,
+                    size,
+                    text,
+                    italic,
+                    ..
+                } => Item::Text {
+                    x,
+                    y,
+                    size,
+                    text,
+                    bold: true,
+                    italic,
+                },
+                other => other,
+            }
+        }
+
+        pub fn italic(self) -> Item {
+            match self {
+                Item::Text {
+                    x,
+                    y,
+                    size,
+                    text,
+                    bold,
+                    ..
+                } => Item::Text {
+                    x,
+                    y,
+                    size,
+                    text,
+                    bold,
+                    italic: true,
+                },
+                other => other,
+            }
+        }
+    }
+
+    /// A Letter-size document with one page per entry, each drawing its items.
+    pub fn pdf_with(pages: Vec<Vec<Item>>) -> Document {
+        let mut doc = Document::new_empty().expect("PDFium");
+        let regular = doc.doc.fonts_mut().helvetica();
+        let bold = doc.doc.fonts_mut().helvetica_bold();
+        let italic = doc.doc.fonts_mut().helvetica_oblique();
+        let bold_italic = doc.doc.fonts_mut().helvetica_bold_oblique();
+        for items in pages {
+            let mut page = doc
+                .doc
+                .pages_mut()
+                .create_page_at_end(PdfPagePaperSize::from_points(
+                    PdfPoints::new(612.0),
+                    PdfPoints::new(792.0),
+                ))
+                .expect("page");
+            for item in items {
+                match item {
+                    Item::Text {
+                        x,
+                        y,
+                        size,
+                        text,
+                        bold: b,
+                        italic: i,
+                    } => {
+                        let font = match (b, i) {
+                            (false, false) => regular,
+                            (true, false) => bold,
+                            (false, true) => italic,
+                            (true, true) => bold_italic,
+                        };
+                        page.objects_mut()
+                            .create_text_object(
+                                PdfPoints::new(x),
+                                PdfPoints::new(y),
+                                text,
+                                font,
+                                PdfPoints::new(size),
+                            )
+                            .expect("text");
+                    }
+                    Item::Image { x, y, w, h, image } => {
+                        page.objects_mut()
+                            .create_image_object(
+                                PdfPoints::new(x),
+                                PdfPoints::new(y),
+                                &image,
+                                Some(PdfPoints::new(w)),
+                                Some(PdfPoints::new(h)),
+                            )
+                            .expect("image");
+                    }
+                }
+            }
         }
         doc
     }
