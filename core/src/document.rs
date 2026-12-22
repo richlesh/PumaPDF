@@ -241,9 +241,33 @@ pub mod testing {
             h: f32,
             image: image::DynamicImage,
         },
+        /// A straight stroked line, `width` points thick.
+        Line {
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+            width: f32,
+        },
+        /// A stroked, unfilled rectangle with its bottom-left corner at `x`, `y`.
+        Rect { x: f32, y: f32, w: f32, h: f32 },
     }
 
     impl Item {
+        pub fn line(x1: f32, y1: f32, x2: f32, y2: f32, width: f32) -> Item {
+            Item::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+            }
+        }
+
+        pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Item {
+            Item::Rect { x, y, w, h }
+        }
+
         /// Regular Helvetica text with its baseline at `y`.
         pub fn text(x: f32, y: f32, size: f32, text: &str) -> Item {
             Item::Text {
@@ -351,6 +375,36 @@ pub mod testing {
                                 Some(PdfPoints::new(h)),
                             )
                             .expect("image");
+                    }
+                    Item::Line {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        width,
+                    } => {
+                        let path = PdfPagePathObject::new_line(
+                            &doc.doc,
+                            PdfPoints::new(x1),
+                            PdfPoints::new(y1),
+                            PdfPoints::new(x2),
+                            PdfPoints::new(y2),
+                            PdfColor::BLACK,
+                            PdfPoints::new(width),
+                        )
+                        .expect("line");
+                        page.objects_mut().add_path_object(path).expect("line");
+                    }
+                    Item::Rect { x, y, w, h } => {
+                        let path = PdfPagePathObject::new_rect(
+                            &doc.doc,
+                            PdfRect::new_from_values(y, x, y + h, x + w),
+                            Some(PdfColor::BLACK),
+                            Some(PdfPoints::new(1.0)),
+                            None,
+                        )
+                        .expect("rect");
+                        page.objects_mut().add_path_object(path).expect("rect");
                     }
                 }
             }
