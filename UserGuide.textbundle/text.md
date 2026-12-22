@@ -237,6 +237,7 @@ pumapdf markdown report.pdf                      # report.textbundle next to the
 pumapdf markdown report.pdf -p 2-5 -o notes.textbundle
 pumapdf markdown report.pdf --overwrite          # replace an existing bundle
 pumapdf markdown report.pdf --stdout             # print it; images are left out
+pumapdf markdown report.pdf --no-tables          # keep table text as plain paragraphs
 ```
 
 The bundle holds `text.md`, `info.json` and an `assets/` folder. What the converter does:
@@ -245,6 +246,7 @@ The bundle holds `text.md`, `info.json` and an `assets/` folder. What the conver
 - Bold and italic words are marked, unless nearly the whole page is bold or italic.
 - Lines of one paragraph are joined, and a word hyphenated at the end of a line is rejoined.
 - Bullets (`•`, `-`, `*`) and numbers (`1.`, `1)`) become list items.
+- Tables become Markdown pipe tables at their place on the page, and their text is not repeated as paragraphs. Two kinds are found: tables drawn with lines (a full grid, or rules between the header and the body) and tables without lines, where three or more rows of short cells line up in the same two or more columns. The first row is the header. A cell that spans several columns keeps its text in the first of them, wrapped text in a cell is joined with spaces, and `|` is written as `\|`. Borderless detection is cautious: two-column body text, lists and tables whose cells hold whole sentences stay paragraphs. Use `--no-tables` to turn detection off.
 - Page numbers and a header or footer that repeats on most pages are dropped.
 - Each image on a page is saved as `assets/page3-img1.png` and linked where it sits among the text.
 

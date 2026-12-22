@@ -5,13 +5,15 @@
 //! images are read; lines that are page numbers or text repeated across the
 //! pages in a margin (running headers and footers) are dropped; then the
 //! rest is turned into [`Block`]s, which [`render`] writes as Markdown.
-//! Keeping blocks as data lets later stages add kinds (tables) without
-//! changing the line analysis.
+//! Keeping blocks as data lets later stages add kinds without changing the
+//! line analysis. Tables come from [`crate::tables`]; the lines inside a
+//! detected table are left out of the paragraphs.
 //!
 //! shortcut: a paragraph that runs over a page break stays two paragraphs,
 //! and a hyphen at a line end is dropped when the next line starts in lower
 //! case, which also joins real compounds split at the hyphen ("well-\nknown").
 
+use crate::tables::{rows_to_markdown, Table};
 use crate::text::{dominant_size, TextLine};
 use crate::{Document, Rect, Result};
 use pdfium_render::prelude::*;
@@ -32,11 +34,16 @@ const MIN_IMAGE_POINTS: f32 = 4.0;
 pub struct MarkdownOptions {
     /// Extract page images and link them as `assets/pageN-imgK.png`.
     pub images: bool,
+    /// Detect tables and write them as Markdown tables.
+    pub tables: bool,
 }
 
 impl Default for MarkdownOptions {
     fn default() -> Self {
-        Self { images: true }
+        Self {
+            images: true,
+            tables: true,
+        }
     }
 }
 
@@ -68,6 +75,10 @@ pub enum BlockKind {
     /// The file name in `assets/`.
     Image {
         name: String,
+    },
+    /// Cells row by row; the first row is the header.
+    Table {
+        rows: Vec<Vec<String>>,
     },
 }
 
@@ -108,11 +119,17 @@ impl Document {
                     assets.push(Asset { name, png });
                 }
             }
+            let tables = if options.tables {
+                self.tables(p)?
+            } else {
+                Vec::new()
+            };
             data.push(PageData {
                 page: p,
                 height,
                 lines,
                 images,
+                tables,
             });
         }
         let blocks = convert(&data);
@@ -166,6 +183,7 @@ pub(crate) struct PageData {
     pub height: f32,
     pub lines: Vec<TextLine>,
     pub images: Vec<PageImage>,
+    pub tables: Vec<Table>,
 }
 
 pub(crate) struct PageImage {
@@ -186,7 +204,13 @@ pub(crate) fn convert(pages: &[PageData]) -> Vec<Block> {
             .filter(|(_, &n)| !n)
             .map(|(l, _)| l)
             .collect();
-        blocks.extend(page_blocks(page.page, page.height, &lines, &page.images));
+        blocks.extend(page_blocks(
+            page.page,
+            page.height,
+            &lines,
+            &page.images,
+            &page.tables,
+        ));
     }
     blocks
 }
@@ -304,8 +328,25 @@ struct Cur {
     last_size: f32,
 }
 
-/// Blocks for one page from its lines (reading order) and images.
-fn page_blocks(page: usize, height: f32, lines: &[&TextLine], images: &[PageImage]) -> Vec<Block> {
+/// Blocks for one page from its lines (reading order), images and tables.
+/// Lines whose center is inside a table are the table's text and are left
+/// out.
+fn page_blocks(
+    page: usize,
+    height: f32,
+    lines: &[&TextLine],
+    images: &[PageImage],
+    tables: &[Table],
+) -> Vec<Block> {
+    let lines: Vec<&TextLine> = lines
+        .iter()
+        .copied()
+        .filter(|l| {
+            let (x, y) = l.rect.center();
+            !tables.iter().any(|t| t.rect.contains(x, y))
+        })
+        .collect();
+    let lines = &lines[..];
     // The body size is the most common size outside the margins, so a long
     // footer does not pass for body text.
     let sizes = |margins: bool| -> Vec<f32> {
@@ -352,6 +393,15 @@ fn page_blocks(page: usize, height: f32, lines: &[&TextLine], images: &[PageImag
             .unwrap_or(lines.len());
         at[pos].push(img);
     }
+    // Each table goes before the first line that starts below its top edge.
+    let mut tables_at: Vec<Vec<&Table>> = vec![Vec::new(); lines.len() + 1];
+    for t in tables {
+        let pos = lines
+            .iter()
+            .position(|l| l.rect.center().1 < t.rect.top)
+            .unwrap_or(lines.len());
+        tables_at[pos].push(t);
+    }
 
     let mut b = Builder {
         page,
@@ -363,9 +413,11 @@ fn page_blocks(page: usize, height: f32, lines: &[&TextLine], images: &[PageImag
     };
     for (i, line) in lines.iter().enumerate() {
         b.images(&at[i]);
+        b.tables(&tables_at[i]);
         b.line(line);
     }
     b.images(&at[lines.len()]);
+    b.tables(&tables_at[lines.len()]);
     b.flush();
     b.blocks
 }
@@ -393,6 +445,22 @@ impl Builder {
                 top: img.rect.top,
                 kind: BlockKind::Image {
                     name: img.name.clone(),
+                },
+            });
+        }
+    }
+
+    fn tables(&mut self, tables: &[&Table]) {
+        let mut tables = tables.to_vec();
+        tables.sort_by(|a, b| b.rect.top.total_cmp(&a.rect.top));
+        for t in tables {
+            self.flush();
+            self.list_base = None;
+            self.blocks.push(Block {
+                page: self.page,
+                top: t.rect.top,
+                kind: BlockKind::Table {
+                    rows: t.rows.clone(),
                 },
             });
         }
@@ -607,7 +675,7 @@ fn render_tokens(toks: &[Tok]) -> String {
     out
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<') {
@@ -643,6 +711,7 @@ pub fn render(blocks: &[Block]) -> String {
                 Some(ordered.is_some()),
             ),
             BlockKind::Image { name } => (format!("![](assets/{name})"), None),
+            BlockKind::Table { rows } => (rows_to_markdown(rows), None),
         };
         if !out.is_empty() {
             // Items of one kind form one list; a different kind starts another.
@@ -684,6 +753,7 @@ mod tests {
             height: PAGE_H,
             lines,
             images: Vec::new(),
+            tables: Vec::new(),
         }
     }
 
@@ -914,17 +984,86 @@ mod tests {
     #[test]
     fn images_can_be_left_out_and_pages_chosen() {
         let md = report()
-            .markdown(&[1], &MarkdownOptions { images: false })
+            .markdown(
+                &[1],
+                &MarkdownOptions {
+                    images: false,
+                    tables: true,
+                },
+            )
             .unwrap();
         assert_eq!(
             md.text,
             "## Details\n\n1. step one\n2. step two\n\nAcme Corp internal Page 2\n"
         );
         let md = report()
-            .markdown(&[0], &MarkdownOptions { images: false })
+            .markdown(
+                &[0],
+                &MarkdownOptions {
+                    images: false,
+                    tables: true,
+                },
+            )
             .unwrap();
         assert!(!md.text.contains("!["), "{}", md.text);
         assert!(md.assets.is_empty());
+    }
+
+    /// A paragraph, a ruled table, then another paragraph.
+    fn table_doc() -> Document {
+        use crate::document::testing::{pdf_with, Item};
+        let mut items = vec![Item::text(72.0, 700.0, 11.0, "Before the table.")];
+        for y in [660.0, 630.0, 600.0] {
+            items.push(Item::line(72.0, y, 372.0, y, 1.0));
+        }
+        for x in [72.0, 222.0, 372.0] {
+            items.push(Item::line(x, 600.0, x, 660.0, 1.0));
+        }
+        for (x, y, t) in [
+            (80.0, 640.0, "Key"),
+            (230.0, 640.0, "Value"),
+            (80.0, 610.0, "a|b"),
+            (230.0, 610.0, "42"),
+        ] {
+            items.push(Item::text(x, y, 11.0, t));
+        }
+        items.push(Item::text(72.0, 560.0, 11.0, "After the table."));
+        pdf_with(vec![items])
+    }
+
+    #[test]
+    fn a_table_is_placed_between_paragraphs_and_its_text_is_not_repeated() {
+        let md = table_doc()
+            .markdown(&[0], &MarkdownOptions::default())
+            .unwrap();
+        assert_eq!(
+            md.text,
+            "Before the table.\n\n| Key | Value |\n| --- | --- |\n| a\\|b | 42 |\n\nAfter the table.\n"
+        );
+        assert!(md
+            .blocks
+            .iter()
+            .any(|b| matches!(b.kind, BlockKind::Table { .. })));
+    }
+
+    #[test]
+    fn tables_can_be_turned_off() {
+        let md = table_doc()
+            .markdown(
+                &[0],
+                &MarkdownOptions {
+                    images: false,
+                    tables: false,
+                },
+            )
+            .unwrap();
+        assert!(
+            !md.text.contains('|') || md.text.contains("a|b"),
+            "{}",
+            md.text
+        );
+        assert!(!md.text.contains("---"), "{}", md.text);
+        assert!(md.text.contains("Key"));
     }
 
     #[test]

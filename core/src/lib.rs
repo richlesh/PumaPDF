@@ -6,7 +6,8 @@
 //! - [`print`] lists printers and prints pages (`lp` on macOS and Linux, GDI
 //!   on Windows).
 //! - [`text`] reads characters, words and lines, selection and search.
-//! - [`markdown`] rebuilds headings, paragraphs, lists and images as Markdown.
+//! - [`markdown`] rebuilds headings, paragraphs, lists, tables and images as Markdown.
+//! - [`tables`] finds ruled and borderless tables on a page.
 //! - [`textbundle`] writes Markdown and its images as a `.textbundle` folder.
 //! - [`document`] opens a PDF, renders pages, exports PNGs, and removes or
 //!   extracts pages.
@@ -19,6 +20,7 @@ pub mod pages;
 pub mod print;
 pub mod signatures;
 pub mod stamp;
+pub mod tables;
 pub mod text;
 pub mod textbundle;
 
@@ -26,6 +28,7 @@ pub use document::Document;
 pub use forms::{FieldKind, FieldValue, FormField};
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
 pub use stamp::TextStyle;
+pub use tables::Table;
 pub use text::{CharBox, Rect, TextLine, Word};
 
 /// PumaPDF's errors.

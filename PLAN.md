@@ -150,6 +150,14 @@ GUI (not done, the parent integrates it):
     Windows). Still to do: the print dialog in the GUI.
 - Tables to Markdown: cluster text by position, use ruling lines from path
   objects, emit pipe tables; LLM fallback for borderless tables.
+  - Done (heuristic): `core/src/tables.rs` (`Document::tables`,
+    `Table::to_markdown`) finds ruled grids (line and rectangle paths, merged
+    cells across a missing rule), tables with rules only between header and
+    body, and borderless tables (3+ rows of short cells in the same 2+
+    columns; thresholds documented in the module). `markdown` writes them as
+    `BlockKind::Table` (`MarkdownOptions::tables`, CLI `--no-tables`). Still to
+    do: the LLM fallback for borderless tables the heuristic skips (cells with
+    sentences, vertical merges, paths inside form XObjects).
 - Formulas to Markdown: a vision model on a selected region, emitted as
   `$…$` or `$$…$$`.
 

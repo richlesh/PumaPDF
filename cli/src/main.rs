@@ -63,6 +63,9 @@ enum Command {
         /// Replace an existing non-empty bundle.
         #[arg(long, conflicts_with = "stdout")]
         overwrite: bool,
+        /// Do not detect tables; their text stays as paragraphs.
+        #[arg(long)]
+        no_tables: bool,
     },
     /// Split into several PDFs, either every N pages or at given ranges.
     Split {
@@ -380,10 +383,15 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             out,
             stdout,
             overwrite,
+            no_tables,
         } => {
             let doc = open(&input)?;
             let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
-            let md = doc.markdown(&pages, &MarkdownOptions { images: !stdout })?;
+            let options = MarkdownOptions {
+                images: !stdout,
+                tables: !no_tables,
+            };
+            let md = doc.markdown(&pages, &options)?;
             if stdout {
                 lines.push(md.text.trim_end().to_string());
             } else {
