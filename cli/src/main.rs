@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `pumapdf`: PumaPDF's page tools from the command line.
+//!
+//! Page ranges are one-based and comma separated, such as `1-3,5,8-`.
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use pumapdf_core::{pages, Document};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(name = "pumapdf", version, about = "PumaPDF page tools")]
+struct Cli {
+    /// Password for an encrypted PDF.
+    #[arg(long, global = true)]
+    password: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show the page count and page sizes.
+    Info { input: PathBuf },
+    /// Render pages to PNG files.
+    Png {
+        input: PathBuf,
+        /// Pages to render (default: all).
+        #[arg(short, long, default_value = "all")]
+        pages: String,
+        /// Resolution in dots per inch.
+        #[arg(short, long, default_value_t = 150.0)]
+        dpi: f32,
+        /// Output folder (default: next to the input).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Split into several PDFs, either every N pages or at given ranges.
+    Split {
+        input: PathBuf,
+        /// Pages per output file.
+        #[arg(short, long, conflicts_with = "ranges")]
+        every: Option<usize>,
+        /// One output file per range, separated by `;`, e.g. "1-3;4-9;10-".
+        #[arg(short, long)]
+        ranges: Option<String>,
+        /// Output folder (default: next to the input).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Copy pages, in the order given, into a new PDF.
+    Extract {
+        input: PathBuf,
+        #[arg(short, long)]
+        pages: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Remove pages and write the rest to a new PDF (or in place).
+    Remove {
+        input: PathBuf,
+        #[arg(short, long)]
+        pages: String,
+        /// Output file (default: overwrite the input).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "page".into())
+}
+
+fn out_dir(input: &Path, out: Option<PathBuf>) -> PathBuf {
+    out.unwrap_or_else(|| {
+        input
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    })
+}
+
+fn run(cli: Cli) -> Result<Vec<String>> {
+    let open = |p: &Path| {
+        Document::open_with_password(p, cli.password.as_deref())
+            .with_context(|| format!("open {}", p.display()))
+    };
+    let mut lines = Vec::new();
+    match cli.command {
+        Command::Info { input } => {
+            let doc = open(&input)?;
+            lines.push(format!("Pages: {}", doc.page_count()));
+            for i in 0..doc.page_count() {
+                let (w, h) = doc.page_size(i)?;
+                lines.push(format!(
+                    "Page {}: {:.0} x {:.0} pt ({:.2} x {:.2} in)",
+                    i + 1,
+                    w,
+                    h,
+                    w / 72.0,
+                    h / 72.0
+                ));
+            }
+        }
+        Command::Png {
+            input,
+            pages: spec,
+            dpi,
+            out,
+        } => {
+            let doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            let dir = out_dir(&input, out);
+            for f in doc.export_png(&pages, dpi, &dir, &stem(&input))? {
+                lines.push(f.display().to_string());
+            }
+        }
+        Command::Split {
+            input,
+            every,
+            ranges,
+            out,
+        } => {
+            let doc = open(&input)?;
+            let count = doc.page_count();
+            let groups = match (every, ranges) {
+                (_, Some(r)) => r
+                    .split(';')
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| pages::parse_page_ranges(s, count))
+                    .collect::<Result<Vec<_>, _>>()?,
+                (Some(n), None) => pages::split_every(count, n),
+                (None, None) => pages::split_every(count, 1),
+            };
+            let dir = out_dir(&input, out);
+            for f in doc.split(&groups, &dir, &stem(&input))? {
+                lines.push(f.display().to_string());
+            }
+        }
+        Command::Extract {
+            input,
+            pages: spec,
+            output,
+        } => {
+            let doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            doc.extract_pages(&pages)?.save(&output)?;
+            lines.push(output.display().to_string());
+        }
+        Command::Remove {
+            input,
+            pages: spec,
+            output,
+        } => {
+            let mut doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            doc.remove_pages(&pages)?;
+            let output = output.unwrap_or(input);
+            doc.save(&output)?;
+            lines.push(output.display().to_string());
+        }
+    }
+    Ok(lines)
+}
+
+fn main() {
+    match run(Cli::parse()) {
+        Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+        Err(e) => {
+            eprintln!("pumapdf: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumapdf_core::document::testing::{numbered_pdf, page_numbers};
+
+    fn cli(args: &[&str]) -> Result<Vec<String>> {
+        run(Cli::try_parse_from(
+            std::iter::once("pumapdf").chain(args.iter().copied()),
+        )?)
+    }
+
+    fn sample(dir: &Path, pages: usize) -> String {
+        let path = dir.join("in.pdf");
+        numbered_pdf(pages).save(&path).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn info_lists_page_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = cli(&["info", &sample(dir.path(), 2)]).unwrap();
+        assert_eq!(out[0], "Pages: 2");
+        assert_eq!(out[1], "Page 1: 612 x 792 pt (8.50 x 11.00 in)");
+    }
+
+    #[test]
+    fn png_defaults_to_the_input_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = cli(&["png", &sample(dir.path(), 3), "-p", "2-", "-d", "36"]).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(out[0].ends_with("in-p002.png"), "{}", out[0]);
+    }
+
+    #[test]
+    fn split_by_ranges_and_every() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = sample(dir.path(), 5);
+        let out = cli(&["split", &input, "-r", "1-2;3-"]).unwrap();
+        let parts: Vec<_> = out
+            .iter()
+            .map(|f| page_numbers(&Document::open(f).unwrap()))
+            .collect();
+        assert_eq!(parts, vec![vec![1, 2], vec![3, 4, 5]]);
+        assert_eq!(cli(&["split", &input, "-e", "4"]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn remove_in_place_and_extract() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = sample(dir.path(), 4);
+        cli(&["remove", &input, "-p", "1,3"]).unwrap();
+        assert_eq!(page_numbers(&Document::open(&input).unwrap()), vec![2, 4]);
+        let output = dir.path().join("x.pdf");
+        cli(&[
+            "extract",
+            &input,
+            "-p",
+            "2,1",
+            "-o",
+            output.to_str().unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(page_numbers(&Document::open(&output).unwrap()), vec![4, 2]);
+    }
+
+    #[test]
+    fn a_bad_range_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = cli(&["remove", &sample(dir.path(), 2), "-p", "5"]).unwrap_err();
+        assert!(err.to_string().contains("out of range"), "{err}");
+    }
+}
