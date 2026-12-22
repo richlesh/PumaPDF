@@ -151,6 +151,27 @@ Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where
 
 The pages are removed from the open document, and the title bar shows **Edited**. Choose **File > Save** to replace the file, or **File > Save As…** to keep the original. A PDF needs at least one page, so PumaPDF does not remove every page.
 
+### Printing from the Command Line
+
+`pumapdf printers` lists the printers, with `*` before the default one. `pumapdf print` sends pages to a printer:
+
+```bash
+pumapdf printers
+pumapdf print report.pdf                          # whole file, default printer
+pumapdf print report.pdf -P Office_Laser -p 1-3 -n 2 --duplex long --gray
+```
+
+| Option | Meaning |
+|--------|---------|
+| `-P`, `--printer` | Printer name, as shown by `pumapdf printers` |
+| `-p`, `--pages` | Pages to print, such as `1-3,5` (default: all) |
+| `-n`, `--copies` | Number of copies |
+| `--duplex long\|short` | Print on both sides, flipping on the long or short edge |
+| `--gray` | Print in grayscale |
+| `--actual-size` | Do not scale pages to fit the paper |
+
+On macOS and Linux this needs CUPS (`lp` and `lpstat`), and any error from `lp` is shown as is. On Windows the pages are drawn through the printer driver.
+
 ### Saving and Unsaved Changes
 
 **Save** writes the whole document to a new file next to the original and then replaces it, so a failed save leaves the original file unchanged. If you open another file, close the document or quit with unsaved changes, PumaPDF asks whether to **Save**, **Don't Save** or **Cancel**.

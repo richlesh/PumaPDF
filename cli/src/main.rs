@@ -4,7 +4,9 @@
 //! Page ranges are one-based and comma separated, such as `1-3,5,8-`.
 
 use anyhow::{Context, Result};
+use clap::ValueEnum;
 use clap::{Parser, Subcommand};
+use pumapdf_core::print::{self, Duplex, PrintJob};
 use pumapdf_core::{pages, Document};
 use std::path::{Path, PathBuf};
 
@@ -65,6 +67,36 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// List the printers, marking the default with `*`.
+    Printers,
+    /// Print a PDF.
+    Print {
+        input: PathBuf,
+        /// Printer name (default: the system default printer).
+        #[arg(short = 'P', long)]
+        printer: Option<String>,
+        /// Pages to print (default: all).
+        #[arg(short, long, default_value = "all")]
+        pages: String,
+        /// Number of copies.
+        #[arg(short = 'n', long, default_value_t = 1)]
+        copies: u32,
+        /// Print on both sides, flipping on the long or short edge.
+        #[arg(long, value_enum)]
+        duplex: Option<DuplexArg>,
+        /// Print in grayscale.
+        #[arg(long)]
+        gray: bool,
+        /// Print at actual size instead of scaling to the paper.
+        #[arg(long)]
+        actual_size: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DuplexArg {
+    Long,
+    Short,
 }
 
 fn stem(path: &Path) -> String {
@@ -162,6 +194,54 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             doc.save(&output)?;
             lines.push(output.display().to_string());
         }
+        Command::Printers => {
+            for p in print::list_printers()? {
+                lines.push(format!(
+                    "{} {}",
+                    if p.is_default { "*" } else { " " },
+                    p.name
+                ));
+            }
+        }
+        Command::Print {
+            input,
+            printer,
+            pages: spec,
+            copies,
+            duplex,
+            gray,
+            actual_size,
+        } => {
+            let doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            let job = PrintJob {
+                printer,
+                copies,
+                duplex: match duplex {
+                    None => Duplex::Off,
+                    Some(DuplexArg::Long) => Duplex::LongEdge,
+                    Some(DuplexArg::Short) => Duplex::ShortEdge,
+                },
+                color: !gray,
+                fit_to_page: !actual_size,
+                title: input
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "PumaPDF".into()),
+                pages,
+            };
+            print::print(&doc, &job)?;
+            lines.push(format!(
+                "Sent {} page(s) x {} copy to {}",
+                if job.pages.is_empty() {
+                    doc.page_count()
+                } else {
+                    job.pages.len()
+                },
+                job.copies,
+                job.printer.as_deref().unwrap_or("the default printer")
+            ));
+        }
     }
     Ok(lines)
 }
@@ -239,6 +319,17 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(page_numbers(&Document::open(&output).unwrap()), vec![4, 2]);
+    }
+
+    #[test]
+    fn print_checks_its_arguments_before_sending_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = sample(dir.path(), 2);
+        let err = cli(&["print", &input, "-p", "9"]).unwrap_err();
+        assert!(err.to_string().contains("out of range"), "{err}");
+        let err = cli(&["print", &input, "-n", "0"]).unwrap_err();
+        assert!(err.to_string().contains("copies"), "{err}");
+        assert!(cli(&["print", &input, "--duplex", "sideways"]).is_err());
     }
 
     #[test]
