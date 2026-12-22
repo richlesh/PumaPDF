@@ -42,7 +42,7 @@ Known gaps: password-protected PDFs open only in the CLI; macOS "Open With"
 on a cold launch needs a launcher like CompareCaracal's `launch` crate; the
 app icon is a placeholder.
 
-### 2. Text extraction, selection, images to Markdown
+### 2. Text extraction, selection, images to Markdown — done
 
 Engine and CLI done (`core/src/text.rs`, `markdown.rs`, `textbundle.rs`;
 `pumapdf text` and `pumapdf markdown`). Still to do: the GUI selection,
@@ -65,7 +65,7 @@ Copy and search highlight, and the Export to Markdown menu item.
   with vision, `clean_markdown`, `ocr_page`, `table_to_markdown`,
   `formula_to_latex`) and `pumapdf ai-test`. GUI/CLI wiring and diff view pending.
 
-### 3. Forms, free text and signatures — engine and CLI done, GUI pending
+### 3. Forms, free text and signatures — done
 
 - [x] AcroForm fields: `Document::form_fields`, `set_field(s)`,
   `flatten_forms` in `core/src/forms.rs`. `pdfium-render`'s form API cannot
@@ -82,7 +82,7 @@ Copy and search highlight, and the Export to Markdown menu item.
 - [ ] GUI: field editing in the page view, click-to-place text, signature
   library dialog, placing, moving and scaling signature images.
 
-### 4. Redaction
+### 4. Redaction — done
 
 Engine (done, `redact/`, crate `pumapdf-redact`; CLI `pumapdf redact`):
 
@@ -138,7 +138,7 @@ GUI (not done, the parent integrates it):
   its normalized form) is still present; also render each redacted box and
   check it is solid black.
 
-### 5. Printing, tables and formulas
+### 5. Printing, tables and formulas — done
 
 - Printing: a PumaPDF dialog (printer, pages, copies) that sends the PDF to
   the system (`lp` on macOS and Linux, a print verb or rendered pages on
@@ -160,6 +160,24 @@ GUI (not done, the parent integrates it):
     sentences, vertical merges, paths inside form XObjects).
 - Formulas to Markdown: a vision model on a selected region, emitted as
   `$…$` or `$$…$$`.
+
+### GUI integration of stages 2–5 — done
+
+The main window has Select, Text, Sign and Redact tools; Edit > Copy for the
+selected text; a find bar; redaction marks from boxes, the selection or all
+search hits, applied to a new file that is verified before it is written;
+Fill Form, Signatures, Export as Markdown (with the AI options), Print, and
+the AI region tools (table, LaTeX, OCR); AI service settings in Settings.
+
+Open items:
+- Page rotation (`/Rotate`) is not mapped for selection, marks, stamps or
+  redaction; such pages need a transform from view to PDF space.
+- Interactive drag selection was tested through the UI test harness only, not
+  with a real mouse (the screen was locked during the session).
+- Windows ARM64 MuPDF build and the `cross` aarch64 Linux build are written
+  but have not run in CI yet.
+- Password-protected PDFs still open only in the CLI.
+- Screenshots for the new user guide sections.
 
 ### 6. Platforms
 

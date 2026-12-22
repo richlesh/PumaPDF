@@ -8,7 +8,7 @@
 
 **Version 0.1.0**
 
-PumaPDF is a cross-platform PDF viewer and page editor for Linux, macOS, and Windows. View documents with page thumbnails, export pages as PNG images, split a document into several files, extract pages to a new PDF, and remove pages. Text extraction, form filling, signatures and true redaction are planned for later versions.
+PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails, select, copy and find text, fill in forms, add text and signatures, redact information so it cannot be recovered, print, export pages as PNG images or the whole document as Markdown, and split, extract and remove pages. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
 ---
 
@@ -54,9 +54,10 @@ pumapdf-gui ~/Documents/report.pdf
 | **Page N of M** | The current page, which is the page at the top part of the view. |
 | **−**, **+** and the percentage | Zoom out and in. 100% shows a page at its printed size on a 96 DPI screen. |
 | **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming with **−** or **+** turns it off. |
-| **Export PNG…** | Saves pages as PNG images. See [Exporting Pages as PNG](#exporting-pages-as-png). |
-| **Split…** | Saves the document as several PDFs. See [Splitting a Document](#splitting-a-document). |
-| **Remove Pages…** | Deletes pages from the open document. See [Removing Pages](#removing-pages). |
+| **Select**, **Text**, **Sign**, **Redact** | Choose what a drag or click on a page does: select text, add text, place a signature, or mark an area for redaction. See [Page Tools](#page-tools). |
+| **Print…** | Prints the document. See [Printing](#printing). |
+
+Export PNG, Split and Remove Pages are in the **File** and **Pages** menus.
 
 ### The Page Thumbnails
 
@@ -93,9 +94,10 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | Menu | Items |
 |------|-------|
 | **PumaPDF** (macOS) | About PumaPDF, Settings… (**Cmd+,**), Quit |
-| **File** | Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
-| **Edit** | Cut, Copy, Paste and Select All, for the text fields in dialogs |
+| **File** | Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
+| **Edit** | Cut, Copy, Paste and Select All. **Copy** copies the selected page text when no dialog is open. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
 | **Pages** | Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
+| **Tools** | Select Text (**Ctrl/Cmd+1**), Add Text (**Ctrl/Cmd+2**), Signatures… (**Ctrl/Cmd+3**), Fill Form…, Redact (**Ctrl/Cmd+4**), Mark Selection for Redaction, Mark All Search Results for Redaction, Clear Redaction Marks, Apply Redactions…, and the AI tools for a selected region |
 | **View** | Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
 
@@ -121,7 +123,7 @@ If a range is wrong, for example a page that does not exist, the dialog says so 
 
 ![Export Pages as PNG](assets/export_png_dialog.png)
 
-1. Choose **File > Export Pages as PNG…** or click **Export PNG…**.
+1. Choose **File > Export Pages as PNG…**.
 2. Enter the pages and the resolution in dots per inch (18 to 1200). 150 DPI suits the screen, 300 DPI suits printing. PumaPDF remembers the resolution you used last.
 3. Click **Export…** and choose a folder.
 
@@ -131,7 +133,7 @@ Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on, nu
 
 ![Split Document](assets/split_dialog.png)
 
-1. Choose **Pages > Split Document…** or click **Split…**.
+1. Choose **Pages > Split Document…**.
 2. Choose how to split:
    - **Every N pages**: each file gets N pages, and the last file gets what is left. With 1, every page becomes its own PDF.
    - **At page ranges**: one file per range, with ranges separated by semicolons, for example `1-3; 4-9; 10-`.
@@ -146,7 +148,7 @@ Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where
 ### Removing Pages
 
 1. Select the pages in the thumbnails, or note their numbers.
-2. Choose **Pages > Remove Pages…** or click **Remove Pages…**, and check the pages.
+2. Choose **Pages > Remove Pages…**, and check the pages.
 3. Click **Remove**.
 
 The pages are removed from the open document, and the title bar shows **Edited**. Choose **File > Save** to replace the file, or **File > Save As…** to keep the original. A PDF needs at least one page, so PumaPDF does not remove every page.
@@ -172,6 +174,90 @@ pumapdf print report.pdf -P Office_Laser -p 1-3 -n 2 --duplex long --gray
 
 On macOS and Linux this needs CUPS (`lp` and `lpstat`), and any error from `lp` is shown as is. On Windows the pages are drawn through the printer driver.
 
+### Page Tools
+
+The **Select**, **Text**, **Sign** and **Redact** buttons (and the **Tools** menu) choose what happens when you drag or click on a page. The selected tool stays on until you choose another.
+
+### Selecting and Copying Text
+
+With **Select**, drag a box over the text you want. The characters inside the box are highlighted, and the status bar shows how many are selected. Choose **Edit > Copy** (**Cmd+C** or **Ctrl+C**) to copy them. Text is copied in reading order, top to bottom and left to right. Click on the page to clear the selection.
+
+The selected box is also what the AI tools work on (see [AI Tools](#ai-tools)).
+
+### Finding Text
+
+Choose **Edit > Find…** (**Cmd+F** or **Ctrl+F**), type the text and press **Return**. Every match is highlighted in yellow and the current one in orange; the bar shows "2 of 7". Use **◀** and **▶**, or **Find Next** and **Find Previous**, to move between matches. Case is ignored. **Done** closes the bar and removes the highlights.
+
+### Adding Text
+
+Choose **Text**, then click where the text should start. Type the text (press **Return** for a new line), pick the font, size in points and color as six hex digits (`000000` is black), and click **Add**. The text becomes part of the page when you save.
+
+### Signatures
+
+Choose **Sign** or **Tools > Signatures…**.
+
+1. Click **Import from Image…** and choose a scan or photo of your signature on white paper (PNG or JPEG). PumaPDF makes the white background transparent and trims the edges. Type a name first if you keep several signatures.
+2. Click **Place** next to the signature you want.
+3. Drag a box on the page where it should go, or click to place it at a standard size. The signature keeps its proportions inside the box.
+
+Signatures are saved in your settings folder (see [File Locations](#file-locations)) and are available for every document. This places an image of your signature; it is not a cryptographic digital signature.
+
+### Filling Forms
+
+Choose **Tools > Fill Form…**. The dialog lists every field with its page: type in text fields, tick checkboxes, and pick choices and radio buttons from the lists. Click **Apply**, then save. Tick **Flatten** to draw the values into the page and remove the fields, so they can no longer be changed. Read-only fields, signature fields and buttons are shown but cannot be changed. XFA forms and form scripts are not supported.
+
+A PDF without fields can still be filled in with [Adding Text](#adding-text).
+
+### Redacting
+
+Redaction removes information for good: PumaPDF deletes the text, the image pixels and the drawings under each marked area from the file and draws a black bar in its place. A black box drawn over text in another program usually leaves the text in the file, where it can be copied out; PumaPDF's redaction does not.
+
+1. Mark what to remove, in any mix of these ways:
+   - Choose **Redact** and drag a box over each area. Click a red box to remove it.
+   - Select text with **Select**, then choose **Tools > Mark Selection for Redaction**.
+   - Find text (for example a name or an account number) and click **Mark All for Redaction** in the find bar. Every match in the document is marked.
+2. The red bar above the pages shows how many areas are marked. Nothing has been removed yet.
+3. Click **Apply Redactions…**, check the options, and click **Redact and Save As…** to choose a new file name. The original file is not changed.
+
+PumaPDF then checks the new file: it reopens it and fails, without saving, if any text you searched for can still be found, if any character remains inside a marked area, or if an area is not black. It also removes the document information, embedded files, scripts, and any bookmarks, comments or form values that repeat the redacted text, unless you tick **Keep the document information**. After a successful redaction the new file is open.
+
+Options:
+
+- **Remove whole images that a mark touches** deletes such images instead of blacking out only the covered part.
+- Rotated pages are not supported yet.
+
+### Exporting as Markdown
+
+Choose **File > Export as Markdown…**, choose the pages and options, click **Export…** and choose a name. PumaPDF writes a `.textbundle` folder with `text.md` and the images in `assets/`. Headings, paragraphs, lists, bold and italic text, tables and images are rebuilt; page numbers and repeated headers and footers are dropped.
+
+With an AI service set up (see [AI Tools](#ai-tools)) two more options are available:
+
+- **Clean up the text with AI** fixes broken lines, hyphenation, reading order, headings and lists, without changing the wording.
+- **Read pages without text (scans) with AI** sends pages that have no text layer as images and uses the text the service reads.
+
+### Printing
+
+Choose **File > Print…** (**Cmd+P** or **Ctrl+P**). Pick the printer, the pages (`all` or a page range), the number of copies and two-sided printing, and whether to print in grayscale or scale pages to the paper. On Windows pages are printed as images at up to 600 DPI.
+
+### AI Tools
+
+AI features are optional and off until you set up a service in **Settings**:
+
+| Setting | What to enter |
+|---------|---------------|
+| **Service** | **OpenAI-compatible** for OpenAI, Ollama, LM Studio and similar services, or **Anthropic** |
+| **Base URL** | Leave empty for OpenAI or Anthropic. For Ollama on this computer use `http://localhost:11434/v1`. |
+| **Model** | Leave empty for the default, or a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama) |
+| **API key** | Your key. Leave empty to use the `PUMAPDF_AI_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable, or for a local service that needs none. |
+
+Nothing is sent until you choose an AI option, and then only the text or page images it needs. With a box selected (see [Selecting and Copying Text](#selecting-and-copying-text)), the **Tools** menu offers:
+
+- **Selection as Markdown Table (AI)** turns a table into a Markdown table.
+- **Selection as LaTeX Formula (AI)** turns a formula into LaTeX.
+- **Read Selection as Text (AI)** reads text from a scanned or image-only region.
+
+The result opens in a window with a **Copy** button. Check AI results before relying on them.
+
 ### Saving and Unsaved Changes
 
 **Save** writes the whole document to a new file next to the original and then replaces it, so a failed save leaves the original file unchanged. If you open another file, close the document or quit with unsaved changes, PumaPDF asks whether to **Save**, **Don't Save** or **Cancel**.
@@ -184,6 +270,21 @@ Open **Settings…** from the **PumaPDF** menu on macOS or the **File** menu on 
 |---------|---------|
 | **Theme** | Light or Dark. The change shows at once; **Cancel** undoes it. |
 | **Font Size** | System, Small, Medium or Large, for the text of the window and dialogs |
+| **AI service** | The optional AI service; see [AI Tools](#ai-tools) |
+
+### AI Setup Check (command line)
+
+AI features are optional and send content to a service you choose. To check that your service answers, set the environment variables and run `pumapdf ai-test`:
+
+```
+export PUMAPDF_AI_PROVIDER=openai        # openai, anthropic or ollama
+export PUMAPDF_AI_BASE_URL=...           # optional; defaults per provider
+export PUMAPDF_AI_MODEL=...              # optional; defaults per provider
+export PUMAPDF_AI_KEY=...                # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+pumapdf ai-test
+```
+
+`ollama` uses `http://localhost:11434/v1` and needs no key. The command prints the settings (never the key) and the model's reply.
 
 ### The Command-Line Tool
 
@@ -275,7 +376,8 @@ pumapdf add-image in.pdf -o out.pdf --page 1 --rect 72,100,222,160 signature.png
 
 | File | Location | Purpose |
 |------|----------|---------|
-| Settings | `~/.config/glowingcat/pumapdf-settings.json` (Windows: `.config\glowingcat\pumapdf-settings.json` in your user folder) | Theme, font size, the last folder used, the PNG resolution and the saved license |
+| Signatures | `~/.config/glowingcat/pumapdf-signatures/` (Windows: `.config\glowingcat\pumapdf-signatures` in your user folder) | Your saved signature images (PNG) |
+| Settings | `~/.config/glowingcat/pumapdf-settings.json` (Windows: `.config\glowingcat\pumapdf-settings.json` in your user folder) | Theme, font size, the last folder used, the PNG resolution, the AI service settings (including the API key) and the saved license |
 | PDFium library (macOS) | `PumaPDF.app/Contents/Frameworks/libpdfium.dylib` | The PDF engine |
 | PDFium library (Windows) | `pdfium.dll` next to `pumapdf-gui.exe` | The PDF engine |
 | PDFium library (Linux) | `/usr/lib/pumapdf/libpdfium.so`, or next to `pumapdf-gui` in the `.tar.gz` | The PDF engine |
@@ -377,17 +479,3 @@ If PumaPDF is useful to you, considering a license purchase is a meaningful way 
 ## License
 
 PumaPDF is © 2026 Glowing Cat Software, released under the GNU Affero General Public License v3.0 or later. The source code is at [github.com/richlesh/PumaPDF](https://github.com/richlesh/PumaPDF). PumaPDF includes PDFium (BSD-3-Clause) and other third-party software; their licenses are in `THIRD_PARTY_NOTICES.md`, which ships with every installation.
-
-## AI Setup Check (command line)
-
-AI features are optional and send content to a service you choose. To check that your service answers, set the environment variables and run `pumapdf ai-test`:
-
-```
-export PUMAPDF_AI_PROVIDER=openai        # openai, anthropic or ollama
-export PUMAPDF_AI_BASE_URL=...           # optional; defaults per provider
-export PUMAPDF_AI_MODEL=...              # optional; defaults per provider
-export PUMAPDF_AI_KEY=...                # or OPENAI_API_KEY / ANTHROPIC_API_KEY
-pumapdf ai-test
-```
-
-`ollama` uses `http://localhost:11434/v1` and needs no key. The command prints the settings (never the key) and the model's reply.
