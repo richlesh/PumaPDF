@@ -9,8 +9,13 @@ passthrough = ["LICENSE_SALT"]
 # the *target* architecture. Install their arm64 dev packages inside the
 # container before building. `$CROSS_DEB_ARCH` expands to the target's Debian
 # arch (arm64) per the cross docs.
+#
+# mupdf-sys (MuPDF) additionally needs, on the build *host* side of the
+# container: make, and libclang for bindgen. MuPDF bundles its own
+# freetype/harfbuzz/zlib/jpeg/openjpeg/jbig2dec, so no target-arch
+# libraries and no pkg-config are needed for it.
 [target.aarch64-unknown-linux-gnu]
 pre-build = [
     "dpkg --add-architecture $CROSS_DEB_ARCH",
-    "apt-get update && apt-get install --assume-yes --no-install-recommends libfontconfig-dev:$CROSS_DEB_ARCH libx11-dev:$CROSS_DEB_ARCH libxcursor-dev:$CROSS_DEB_ARCH libxrandr-dev:$CROSS_DEB_ARCH libxi-dev:$CROSS_DEB_ARCH libgl1-mesa-dev:$CROSS_DEB_ARCH libxkbcommon-dev:$CROSS_DEB_ARCH",
+    "apt-get update && apt-get install --assume-yes --no-install-recommends make clang libclang-dev libfontconfig-dev:$CROSS_DEB_ARCH libx11-dev:$CROSS_DEB_ARCH libxcursor-dev:$CROSS_DEB_ARCH libxrandr-dev:$CROSS_DEB_ARCH libxi-dev:$CROSS_DEB_ARCH libgl1-mesa-dev:$CROSS_DEB_ARCH libxkbcommon-dev:$CROSS_DEB_ARCH",
 ]

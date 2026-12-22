@@ -28,9 +28,13 @@ cargo run -p pumapdf-cli -- info some.pdf
 Linux needs the Slint GUI libraries:
 
 ```bash
-sudo apt-get install build-essential libfontconfig-dev libx11-dev libxcursor-dev \
+sudo apt-get install build-essential libclang-dev libfontconfig-dev libx11-dev libxcursor-dev \
   libxrandr-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev
 ```
+
+Redaction builds MuPDF from source (`vendor-crates/mupdf-sys`), which needs a C
+toolchain with `make` and libclang (for bindgen). On Windows it uses MSBuild and
+needs LLVM on `LIBCLANG_PATH`. The first build takes a few minutes longer than before.
 
 `gui/src/license.rs` holds the license-key salt and is git-ignored. `build.rs`
 writes it from the `LICENSE_SALT` environment variable, or a placeholder,

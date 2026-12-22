@@ -207,22 +207,37 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: \
             -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-      # Native Linux GUI build deps (x86_64 host build).
+      # Native Linux build deps (x86_64 host build). build-essential (make, gcc)
+      # and libclang-dev are for mupdf-sys (MuPDF + bindgen).
       - name: Install Linux build deps (native)
         if: matrix.os == 'ubuntu-22.04' && matrix.cross == false
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libfontconfig-dev \
+          sudo apt-get install -y build-essential libclang-dev libfontconfig-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libxkbcommon-dev
 
       # For aarch64 Linux we use `cross`, which builds inside a container with
       # the correct cross sysroot. The target-arch GUI system libraries
       # (fontconfig, X11, xkbcommon, GL) are installed into that container by
-      # the pre-build hook in Cross.toml.
+      # the pre-build hook in Cross.toml, which also installs make and libclang
+      # for mupdf-sys.
       - name: Install cross
         if: matrix.cross == true
         run: cargo install cross --locked
+
+      # mupdf-sys runs bindgen, which needs libclang. The Windows runners ship
+      # LLVM; point bindgen at it, installing LLVM only if it is missing.
+      # (MuPDF itself is built with MSBuild from the preinstalled Visual Studio.)
+      - name: Set LIBCLANG_PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path "$llvm\libclang.dll")) {
+            choco install llvm --no-progress -y
+          }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # PDFium for the target, shipped beside the executables. Linux packaging
       # reads it from vendor/pdfium/current.

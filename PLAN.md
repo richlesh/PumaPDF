@@ -99,11 +99,17 @@ Engine (done, `redact/`, crate `pumapdf-redact`; CLI `pumapdf redact`):
 - Build requirements of `mupdf-sys`: a C toolchain with `make`, and libclang
   for bindgen. x86_64 and aarch64 Linux use the Makefile through `cc`, so
   `cross` for aarch64 Linux needs `clang` and `libclang-dev` added to the
-  container's `pre-build` in `Cross.toml`. x86_64 Windows MSVC uses
-  `msbuild` and MuPDF's `mupdf.sln` and is supported. **aarch64 Windows
-  MSVC is not supported by `mupdf-sys` 0.8.0** (its `msbuild.rs` accepts
-  only Win32 and x64); see the decisions needed below. Not built here: no
-  `cross`, Docker, or MSVC on this machine.
+  container's `pre-build` in `Cross.toml` (done: `make`, `clang`, `libclang-dev`).
+  x86_64 Windows MSVC uses `msbuild` and MuPDF's `mupdf.sln`.
+- `mupdf-sys` 0.8.0 is vendored in `vendor-crates/mupdf-sys` (`[patch.crates-io]`;
+  see its `PATCHES.md`) with four build-script changes: it builds in a
+  space-free temp dir when `OUT_DIR` contains whitespace (the repo lives in a
+  folder with spaces); it builds aarch64 Windows MSVC through the `ARM64`
+  platform that `mupdf.sln` already defines; it forces `HAVE_LIBCRYPTO=no`;
+  and it passes the target's `AR`/`LD` when cross compiling. Verified on
+  macOS arm64 only (build with and without a space in the target dir, tests,
+  clippy). The Windows ARM64 and `cross` aarch64 Linux paths are reasoned from
+  the sources and untested; CI and release.yml are the first real run.
 - API: `redact(bytes, &[RedactArea], &RedactOptions) -> Result<Vec<u8>>`,
   `redact_with_report` (also returns the redacted strings),
   `verify(bytes, &areas, &strings) -> Result<VerifyReport>`,
