@@ -315,3 +315,17 @@ If PumaPDF is useful to you, considering a license purchase is a meaningful way 
 ## License
 
 PumaPDF is © 2026 Glowing Cat Software, released under the GNU Affero General Public License v3.0 or later. The source code is at [github.com/richlesh/PumaPDF](https://github.com/richlesh/PumaPDF). PumaPDF includes PDFium (BSD-3-Clause) and other third-party software; their licenses are in `THIRD_PARTY_NOTICES.md`, which ships with every installation.
+
+## AI Setup Check (command line)
+
+AI features are optional and send content to a service you choose. To check that your service answers, set the environment variables and run `pumapdf ai-test`:
+
+```
+export PUMAPDF_AI_PROVIDER=openai        # openai, anthropic or ollama
+export PUMAPDF_AI_BASE_URL=...           # optional; defaults per provider
+export PUMAPDF_AI_MODEL=...              # optional; defaults per provider
+export PUMAPDF_AI_KEY=...                # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+pumapdf ai-test
+```
+
+`ollama` uses `http://localhost:11434/v1` and needs no key. The command prints the settings (never the key) and the model's reply.

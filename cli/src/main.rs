@@ -6,6 +6,7 @@
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use clap::{Parser, Subcommand};
+use pumapdf_ai::{AiClient, AiConfig};
 use pumapdf_core::print::{self, Duplex, PrintJob};
 use pumapdf_core::{pages, Document};
 use std::path::{Path, PathBuf};
@@ -67,6 +68,11 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Send one short prompt to the AI service to check the setup.
+    ///
+    /// Reads PUMAPDF_AI_PROVIDER (openai, anthropic, ollama), PUMAPDF_AI_BASE_URL,
+    /// PUMAPDF_AI_MODEL and the key from PUMAPDF_AI_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY.
+    AiTest,
     /// List the printers, marking the default with `*`.
     Printers,
     /// Print a PDF.
@@ -242,6 +248,22 @@ fn run(cli: Cli) -> Result<Vec<String>> {
                 job.printer.as_deref().unwrap_or("the default printer")
             ));
         }
+        Command::AiTest => {
+            let cfg = AiConfig::from_env().map_err(anyhow::Error::msg)?;
+            lines.push(format!(
+                "Provider: {:?}, URL: {}, model: {}",
+                cfg.provider,
+                cfg.effective_base_url(),
+                cfg.effective_model()
+            ));
+            let client = AiClient::new(cfg)?;
+            let reply = client.chat(
+                "You are a connectivity check. Answer in one short sentence.",
+                "Reply with the single word: ready",
+                &[],
+            )?;
+            lines.push(format!("Reply: {}", reply.trim()));
+        }
     }
     Ok(lines)
 }
@@ -330,6 +352,11 @@ mod tests {
         let err = cli(&["print", &input, "-n", "0"]).unwrap_err();
         assert!(err.to_string().contains("copies"), "{err}");
         assert!(cli(&["print", &input, "--duplex", "sideways"]).is_err());
+    }
+
+    #[test]
+    fn ai_test_parses() {
+        assert!(Cli::try_parse_from(["pumapdf", "ai-test"]).is_ok());
     }
 
     #[test]

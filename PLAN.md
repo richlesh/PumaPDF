@@ -53,6 +53,9 @@ app icon is a placeholder.
   reading order in columns, headings and lists, and OCR of scanned pages
   (a page with no text layer is sent as an image). Uses the AIChat settings
   the other Glowing Cat apps use. Shows a diff before applying.
+  *Done so far:* `ai/` crate (pumapdf-ai: OpenAI-compatible + Anthropic chat
+  with vision, `clean_markdown`, `ocr_page`, `table_to_markdown`,
+  `formula_to_latex`) and `pumapdf ai-test`. GUI/CLI wiring and diff view pending.
 
 ### 3. Forms, free text and signatures
 

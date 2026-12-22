@@ -17,6 +17,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 pumapdf-core.workspace = true
+pumapdf-ai.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
