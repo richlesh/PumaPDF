@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "PumaPDF command-line tool: PNG export, split, extract and remove pages"
+description = "PumaPDF command-line tool: PNG export, split, extract and remove pages, text and Markdown export"
 publish = false
 
 [[bin]]
@@ -20,4 +20,5 @@ pumapdf-core.workspace = true
 pumapdf-ai.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 tempfile.workspace = true

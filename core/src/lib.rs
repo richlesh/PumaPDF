@@ -5,16 +5,23 @@
 //! - [`pages`] parses page-range strings such as `1-3,5,8-`.
 //! - [`print`] lists printers and prints pages (`lp` on macOS and Linux, GDI
 //!   on Windows).
+//! - [`text`] reads characters, words and lines, selection and search.
+//! - [`markdown`] rebuilds headings, paragraphs, lists and images as Markdown.
+//! - [`textbundle`] writes Markdown and its images as a `.textbundle` folder.
 //! - [`document`] opens a PDF, renders pages, exports PNGs, and removes or
 //!   extracts pages.
 
 pub mod document;
 pub mod engine;
+pub mod markdown;
 pub mod pages;
 pub mod print;
+pub mod text;
+pub mod textbundle;
 
 pub use document::Document;
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
+pub use text::{CharBox, Rect, TextLine, Word};
 
 /// PumaPDF's errors.
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +40,8 @@ pub enum Error {
     Print(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("{0} already exists and is not empty (use overwrite to replace it)")]
+    BundleExists(std::path::PathBuf),
     #[error("image error: {0}")]
     Image(#[from] image::ImageError),
 }
