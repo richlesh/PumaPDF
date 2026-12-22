@@ -64,7 +64,7 @@ impl Document {
         Ok(page as PdfPageIndex)
     }
 
-    fn page(&self, page: usize) -> Result<PdfPage<'static>> {
+    pub(crate) fn page(&self, page: usize) -> Result<PdfPage<'static>> {
         Ok(self.doc.pages().get(self.check_page(page)?)?)
     }
 
@@ -221,6 +221,84 @@ pub mod testing {
                 .expect("text");
         }
         doc
+    }
+
+    /// A hand-written two-page PDF with an AcroForm, for tests (PDFium cannot
+    /// create fields). Page 1 holds a text field `name` ("Ada"), a checkbox
+    /// `agree` (off), a combo box `country`, a radio group `size` and a
+    /// read-only text field `ro`. Page 2 holds a list box `color`, a
+    /// signature field `sig` and a push button `go`. Fields have no
+    /// appearance streams except the checkbox and radio states, so filling
+    /// them exercises appearance regeneration.
+    pub fn form_pdf_bytes() -> Vec<u8> {
+        let objs: Vec<String> = vec![
+            // 1 catalog
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 13 0 R 14 0 R] /DR << /Font << /Helv 4 0 R /ZaDb 17 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>".into(),
+            "<< /Type /Pages /Kids [3 0 R 11 0 R] /Count 2 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /Helv 4 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R 8 0 R 18 0 R 19 0 R 9 0 R] >>".into(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+            // 5 text
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /DA (/Helv 12 Tf 0 g) /Rect [72 700 272 720] /F 4 /P 3 0 R >>".into(),
+            // 6 checkbox
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Off /AS /Off /Rect [72 650 92 670] /F 4 /P 3 0 R /MK << /CA (4) >> /DA (/ZaDb 0 Tf 0 g) /AP << /N << /Yes 20 0 R /Off 21 0 R >> >> >>".into(),
+            // 7 combo
+            "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (country) /Opt [(Canada) (France) (Japan)] /DA (/Helv 12 Tf 0 g) /Rect [72 600 272 620] /F 4 /P 3 0 R >>".into(),
+            // 8 radio parent with kids 18, 19
+            "<< /FT /Btn /Ff 32768 /T (size) /V /Off /Kids [18 0 R 19 0 R] >>".into(),
+            // 9 read-only text
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1 /T (ro) /V (fixed) /DA (/Helv 12 Tf 0 g) /Rect [72 500 272 520] /F 4 /P 3 0 R >>".into(),
+            // 10 list box (on page 2)
+            "<< /Type /Annot /Subtype /Widget /FT /Ch /T (color) /Opt [(Red) (Green) (Blue)] /DA (/Helv 12 Tf 0 g) /Rect [72 600 172 660] /F 4 /P 11 0 R >>".into(),
+            // 11 page 2
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /Helv 4 0 R >> >> /Annots [10 0 R 13 0 R 14 0 R] >>".into(),
+            "<< >>".into(),
+            // 13 signature
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (sig) /Rect [72 500 272 540] /F 4 /P 11 0 R >>".into(),
+            // 14 push button
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (go) /Rect [72 450 172 480] /F 4 /P 11 0 R /MK << /CA (Go) >> /DA (/Helv 12 Tf 0 g) >>".into(),
+            "<< >>".into(),
+            "<< >>".into(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>".into(),
+            // 18, 19 radio kids
+            "<< /Type /Annot /Subtype /Widget /Parent 8 0 R /AS /Off /Rect [72 550 92 570] /F 4 /P 3 0 R /MK << /CA (l) >> /DA (/ZaDb 0 Tf 0 g) /AP << /N << /small 20 0 R /Off 21 0 R >> >> >>".into(),
+            "<< /Type /Annot /Subtype /Widget /Parent 8 0 R /AS /Off /Rect [112 550 132 570] /F 4 /P 3 0 R /MK << /CA (l) >> /DA (/ZaDb 0 Tf 0 g) /AP << /N << /large 20 0 R /Off 21 0 R >> >> >>".into(),
+            // 20 on appearance (filled box), 21 off
+            "STREAM<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] >>|0 g 4 4 12 12 re f".into(),
+            "STREAM<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] >>|".into(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n", i + 1).bytes());
+            if let Some(rest) = o.strip_prefix("STREAM") {
+                let (dict, data) = rest.split_once('|').unwrap();
+                let dict = dict.trim_end_matches(">>").to_string();
+                out.extend(
+                    format!(
+                        "{dict} /Length {} >>\nstream\n{data}\nendstream",
+                        data.len()
+                    )
+                    .bytes(),
+                );
+            } else {
+                out.extend(o.bytes());
+            }
+            out.extend(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for off in offsets {
+            out.extend(format!("{off:010} 00000 n \n").bytes());
+        }
+        out.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .bytes(),
+        );
+        out
     }
 
     /// The "Page n" numbers of each page, in order.

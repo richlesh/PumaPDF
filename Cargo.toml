@@ -14,7 +14,7 @@ repository = "https://github.com/richlesh/PumaPDF"
 anyhow = "1.0"
 thiserror = "2.0"
 serde = { version = "1.0", features = ["derive"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 rfd = "0.15"
