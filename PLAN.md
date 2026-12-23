@@ -14,15 +14,19 @@ PumaPDF is a Rust + Slint PDF viewer and editor for Linux (x64, ARM64), macOS
   is compatible. Its redaction removes text, image pixels and vector content
   under a box from the content stream, which is the hard part to write on
   PDFium. It is added only for stage 4, through the `mupdf` crate.
-- **Shared code:** GlowingCatRustKit 2.0.0 (GPL-3.0-or-later, which combines
+- **Shared code:** GlowingCatRustKit 2.6.0 (GPL-3.0-or-later, which combines
   with AGPL-3.0 under section 13 of both) provides settings, license keys,
   theme, font size, OS colors and the About, Splash, License and Settings
   dialogs. Slint is used under its GPL-3.0 option (or its royalty-free
   license).
-- **Build workflows:** `ci.yml` and `release.yml` come from CompareCaracal,
-  the source of the kit's planned reusable `rust-app-ci.yml` and
-  `rust-app-release.yml` (kit PLAN §4.9). When the kit publishes those,
-  replace both files with calls to them, adding a PDFium step.
+- **Build workflows:** `ci.yml` and `release.yml` are PumaPDF's own, based
+  on CompareCaracal's. The kit's reusable `rust-app-ci.yml` and
+  `rust-app-release.yml` (2.5.0) cannot be used yet: they have no step to
+  fetch PDFium for each target, to install clang for MuPDF, or to ship
+  `libpdfium` in `Contents/Frameworks`, next to the `.exe` and in
+  `/usr/lib/pumapdf`. `gui/Cargo.toml` already has the kit's
+  `[package.metadata.glowingcat]` table, and `build.rs` uses the kit's
+  `license_salt_file` and `windows_resources` (2.3.0).
 - **AI:** any feature that sends document content to a model is optional,
   off by default, and works on a page or a selected region the user chooses.
 

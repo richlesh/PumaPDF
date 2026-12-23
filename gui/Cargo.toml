@@ -32,12 +32,17 @@ objc2 = "0.5.2"
 objc2-foundation = { version = "0.2.2", features = ["NSString"] }
 objc2-app-kit = { version = "0.2.2", features = ["NSMenu", "NSMenuItem", "NSApplication", "NSResponder"] }
 
-# Windows: embed the .ico and version info into the executable.
-[target.'cfg(windows)'.build-dependencies]
-embed-resource = "3"
-
 [build-dependencies]
 glowingcat-rust-kit-build.workspace = true
+
+# Packaging metadata read by GlowingCatRustKit's packaging scripts and
+# reusable workflows.
+[package.metadata.glowingcat]
+name = "PumaPDF"
+slug = "pumapdf"
+bundle_id = "com.glowingcat.pumapdf"
+cli = "pumapdf"
+macos_cli = "Resources/bin/pumapdf"
 
 # Linux installers (cargo-deb / cargo-generate-rpm). PDFium is installed to
 # /usr/lib/pumapdf, where pumapdf-core looks for it.
