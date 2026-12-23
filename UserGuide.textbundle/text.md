@@ -6,7 +6,7 @@
 
 # PumaPDF User Guide
 
-**Version 0.1.0**
+**Version 1.0.0**
 
 PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails, select, copy and find text, fill in forms, add text and signatures, redact information so it cannot be recovered, print, export pages as PNG images or the whole document as Markdown, and split, extract and remove pages. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 

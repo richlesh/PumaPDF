@@ -54,7 +54,7 @@ cargo test --workspace
 builds Linux x64 and ARM64 (`.deb`, `.rpm`, `.tar.gz`), macOS ARM64 (signed
 and notarized `.dmg`) and Windows x64 and ARM64 (signed Inno Setup
 installer), each with its PDFium library. Run it from the Actions tab with a
-version number, or push a tag such as `0.1.0`. The secrets are the same as
+version number, or push a tag such as `1.0.0`. The secrets are the same as
 CompareCaracal's: `LICENSE_SALT`, the `APPLE_*` signing and notarization
 secrets, and the `AZURE_*` Trusted Signing secrets.
 
