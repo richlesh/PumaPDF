@@ -4678,8 +4678,8 @@ Copyright notice:
 | gl_generator | 0.14.0 | Apache-2.0 |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
 | glow | 0.18.0 | MIT OR Apache-2.0 OR Zlib |
-| glowingcat-rust-kit | 2.0.0 | GPL-3.0-or-later |
-| glowingcat-rust-kit-build | 2.0.0 | GPL-3.0-or-later |
+| glowingcat-rust-kit | 2.6.0 | GPL-3.0-or-later |
+| glowingcat-rust-kit-build | 2.6.0 | GPL-3.0-or-later |
 | glutin | 0.32.3 | Apache-2.0 |
 | glutin-winit | 0.5.0 | MIT |
 | glutin_egl_sys | 0.7.1 | Apache-2.0 |
@@ -5010,12 +5010,10 @@ Copyright notice:
 | windows-future | 0.3.2 | MIT OR Apache-2.0 |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 |
-| windows-link | 0.101.0 | MIT OR Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 |
-| windows-sys | 0.101.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |
