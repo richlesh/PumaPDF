@@ -106,14 +106,31 @@ impl Document {
         dir: impl AsRef<Path>,
         stem: &str,
     ) -> Result<Vec<PathBuf>> {
+        self.export_images(pages, dpi, dir, stem, ExportFormat::Png)
+    }
+
+    /// Render `pages` at `dpi` into `dir` as `<stem>-p001.<ext>`, … in
+    /// `format`, and return the files written.
+    pub fn export_images(
+        &self,
+        pages: &[usize],
+        dpi: f32,
+        dir: impl AsRef<Path>,
+        stem: &str,
+        format: ExportFormat,
+    ) -> Result<Vec<PathBuf>> {
         let dir = dir.as_ref();
         std::fs::create_dir_all(dir)?;
         let width = number_width(self.page_count());
         let mut written = Vec::with_capacity(pages.len());
         for &page in pages {
             let img = self.render_dpi(page, dpi)?;
-            let path = dir.join(format!("{stem}-p{:0width$}.png", page + 1));
-            img.save_with_format(&path, image::ImageFormat::Png)?;
+            let path = dir.join(format!(
+                "{stem}-p{:0width$}.{}",
+                page + 1,
+                format.extension()
+            ));
+            format.write(&img, &path)?;
             written.push(path);
         }
         Ok(written)
@@ -134,6 +151,50 @@ impl Document {
         for &p in pages.iter().rev() {
             self.doc.pages().get(p as PdfPageIndex)?.delete()?;
         }
+        Ok(())
+    }
+
+    /// Insert copies of every page of `other` before page `at` (zero-based;
+    /// `at == page_count()` appends). Returns how many pages were added.
+    pub fn insert_document(&mut self, at: usize, other: &Document) -> Result<usize> {
+        let n = other.page_count();
+        if n == 0 {
+            return Ok(0);
+        }
+        let at = at.min(self.page_count()) as PdfPageIndex;
+        self.doc.pages_mut().copy_page_range_from_document(
+            &other.doc,
+            0..=(n - 1) as PdfPageIndex,
+            at,
+        )?;
+        Ok(n)
+    }
+
+    /// Insert a new page before page `at` holding `image`, scaled to fill a
+    /// page of `size` (width and height in points).
+    pub fn insert_image_page(
+        &mut self,
+        at: usize,
+        image: &image::DynamicImage,
+        size: (f32, f32),
+    ) -> Result<()> {
+        let (w, h) = size;
+        if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
+            return Err(Error::Pdf(PdfiumError::ImageSizeOutOfBounds));
+        }
+        let at = at.min(self.page_count()) as PdfPageIndex;
+        let mut page = self.doc.pages_mut().create_page_at_index(
+            PdfPagePaperSize::Custom(PdfPoints::new(w), PdfPoints::new(h)),
+            at,
+        )?;
+        let object = PdfPageImageObject::new_with_size(
+            &self.doc,
+            image,
+            PdfPoints::new(w),
+            PdfPoints::new(h),
+        )?;
+        page.objects_mut().add_image_object(object)?;
+        page.regenerate_content()?;
         Ok(())
     }
 
@@ -186,6 +247,130 @@ impl Document {
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         Ok(self.doc.save_to_bytes()?)
     }
+}
+
+/// Image formats pages can be exported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Jpeg,
+    Tiff,
+    /// macOS only (written by the system's `sips`).
+    Heic,
+    /// JPEG 2000; macOS only (written by the system's `sips`).
+    Jpeg2000,
+}
+
+/// JPEG quality for exported pages (1-100).
+const JPEG_QUALITY: u8 = 90;
+
+impl ExportFormat {
+    /// Every format, in menu order.
+    pub const ALL: [ExportFormat; 5] = [
+        ExportFormat::Png,
+        ExportFormat::Jpeg,
+        ExportFormat::Tiff,
+        ExportFormat::Heic,
+        ExportFormat::Jpeg2000,
+    ];
+
+    /// The formats this platform can write.
+    pub fn available() -> Vec<ExportFormat> {
+        Self::ALL
+            .into_iter()
+            .filter(|f| !f.needs_sips() || cfg!(target_os = "macos"))
+            .collect()
+    }
+
+    fn needs_sips(self) -> bool {
+        matches!(self, ExportFormat::Heic | ExportFormat::Jpeg2000)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ExportFormat::Png => "PNG",
+            ExportFormat::Jpeg => "JPEG",
+            ExportFormat::Tiff => "TIFF",
+            ExportFormat::Heic => "HEIC",
+            ExportFormat::Jpeg2000 => "JPEG 2000",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Png => "png",
+            ExportFormat::Jpeg => "jpg",
+            ExportFormat::Tiff => "tif",
+            ExportFormat::Heic => "heic",
+            ExportFormat::Jpeg2000 => "jp2",
+        }
+    }
+
+    /// The format with this name (as [`name`](Self::name), or an extension).
+    pub fn from_name(s: &str) -> Option<ExportFormat> {
+        let s = s.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|f| {
+            f.name().eq_ignore_ascii_case(&s)
+                || f.extension() == s
+                || (s == "jpeg" && *f == ExportFormat::Jpeg)
+                || (s == "tiff" && *f == ExportFormat::Tiff)
+                || (s == "jpeg2000" && *f == ExportFormat::Jpeg2000)
+        })
+    }
+
+    fn write(self, img: &RgbaImage, path: &Path) -> Result<()> {
+        match self {
+            ExportFormat::Png => img.save_with_format(path, image::ImageFormat::Png)?,
+            ExportFormat::Tiff => img.save_with_format(path, image::ImageFormat::Tiff)?,
+            ExportFormat::Jpeg => {
+                // JPEG has no alpha; pages are opaque anyway.
+                let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+                let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+                image::codecs::jpeg::JpegEncoder::new_with_quality(file, JPEG_QUALITY)
+                    .encode_image(&rgb)?;
+            }
+            ExportFormat::Heic | ExportFormat::Jpeg2000 => sips_write(img, path, self)?,
+        }
+        Ok(())
+    }
+}
+
+/// Write `img` to `path` through a PNG and macOS's `sips`.
+#[cfg(target_os = "macos")]
+fn sips_write(img: &RgbaImage, path: &Path, format: ExportFormat) -> Result<()> {
+    let tmp = path.with_extension("pumapdf-tmp.png");
+    image::DynamicImage::ImageRgba8(img.clone())
+        .to_rgb8()
+        .save_with_format(&tmp, image::ImageFormat::Png)?;
+    let kind = if format == ExportFormat::Heic {
+        "heic"
+    } else {
+        "jp2"
+    };
+    let out = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", kind])
+        .arg(&tmp)
+        .arg("--out")
+        .arg(path)
+        .output();
+    let _ = std::fs::remove_file(&tmp);
+    match out {
+        Ok(o) if o.status.success() && path.exists() => Ok(()),
+        Ok(o) => Err(Error::Io(std::io::Error::other(format!(
+            "macOS could not write {}: {}",
+            format.name(),
+            String::from_utf8_lossy(&o.stderr).trim()
+        )))),
+        Err(e) => Err(Error::Io(e)),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sips_write(_img: &RgbaImage, _path: &Path, format: ExportFormat) -> Result<()> {
+    Err(Error::Io(std::io::Error::other(format!(
+        "{} export is only available on macOS",
+        format.name()
+    ))))
 }
 
 /// Digits needed to number `count` items, at least 3 (`p001`).
@@ -507,6 +692,54 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::testing::*;
+
+    #[test]
+    fn pages_export_in_each_available_format() {
+        let doc = testing::numbered_pdf(2);
+        let dir = tempfile::tempdir().unwrap();
+        for format in ExportFormat::available() {
+            let files = doc
+                .export_images(&[1], 36.0, dir.path(), "doc", format)
+                .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            let name = format!("doc-p002.{}", format.extension());
+            assert_eq!(files, [dir.path().join(&name)]);
+            let bytes = std::fs::read(&files[0]).unwrap();
+            assert!(bytes.len() > 100, "{name} is written");
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                assert_eq!(img.width(), 306, "{name}: half of 612 pt at 36 dpi");
+            }
+        }
+        assert_eq!(ExportFormat::from_name("jpeg"), Some(ExportFormat::Jpeg));
+        assert_eq!(
+            ExportFormat::from_name("JPEG 2000"),
+            Some(ExportFormat::Jpeg2000)
+        );
+        assert_eq!(ExportFormat::from_name("gif"), None);
+    }
+
+    #[test]
+    fn pages_and_images_are_inserted_where_asked() {
+        let mut doc = Document::new_empty().unwrap();
+        assert_eq!(doc.page_count(), 0);
+        let other = testing::numbered_pdf(2);
+        assert_eq!(doc.insert_document(0, &other).unwrap(), 2);
+        assert_eq!(doc.insert_document(1, &other).unwrap(), 2);
+        // 1, 1, 2, 2
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            20,
+            10,
+            image::Rgba([0, 0, 0, 255]),
+        ));
+        doc.insert_image_page(2, &img, (400.0, 200.0)).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap(), None).unwrap();
+        assert_eq!(doc.page_count(), 5);
+        let texts: Vec<String> = (0..5).map(|p| doc.page_text(p).unwrap()).collect();
+        assert!(texts[0].contains("Page 1") && texts[1].contains("Page 1"));
+        assert!(texts[3].contains("Page 2") && texts[4].contains("Page 2"));
+        assert_eq!(doc.page_size(2).unwrap(), (400.0, 200.0));
+        let r = doc.render(2, 1.0).unwrap();
+        assert_eq!(r.get_pixel(200, 100).0[0], 0, "the image fills the page");
+    }
     use super::*;
 
     #[test]

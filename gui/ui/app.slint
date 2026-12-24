@@ -43,7 +43,7 @@ export struct Mark {
 export enum Tool { select, add-text, signature, redact, ibeam, object, redact-text }
 
 // Which page-range dialog is open.
-export enum RangeOp { none, export-png, remove, extract }
+export enum RangeOp { none, export-images, remove, extract }
 
 // A toolbar button: text or an icon, drawn with the highlight color while
 // `checked`.
@@ -57,33 +57,38 @@ component ToolButton inherits Rectangle {
     in property <string> label;
     // Shown on hover; the label when empty.
     in property <string> tip;
+    // A mode or setting that stays on (shown by `checked`). Other buttons
+    // are push buttons: they flash in the highlight color when pressed.
+    in property <bool> toggle: false;
+    property <bool> flash;
     callback clicked();
     min-width: 36px;
     height: 32px;
     border-radius: 6px;
     border-width: 1px;
-    border-color: root.checked ? Theme.highlight : Theme.border;
-    background: root.checked ? Theme.highlight : (ta.has-hover && root.enabled ? Theme.hover-row : transparent);
+    property <bool> lit: root.checked || (!root.toggle && root.enabled && (ta.pressed || root.flash));
+    border-color: root.lit ? Theme.highlight : Theme.border;
+    background: root.lit ? Theme.highlight : (ta.has-hover && root.enabled ? Theme.hover-row : transparent);
     opacity: root.enabled ? 1.0 : 0.4;
     accessible-role: button;
     accessible-label: root.label != "" ? root.label : root.text;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
+    accessible-action-default => { if root.enabled { ta.clicked(); } }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
         alignment: center;
         if root.text != "": Text {
             text: root.text;
-            color: root.checked ? Theme.highlight-text : Theme.text;
+            color: root.lit ? Theme.highlight-text : Theme.text;
             vertical-alignment: center;
         }
         if root.text == "": Image {
             source: root.icon;
             // A full-color icon (tint false) is drawn as it is.
-            colorize: !root.tint ? transparent : root.checked ? Theme.highlight-text : Theme.text;
+            colorize: !root.tint ? transparent : root.lit ? Theme.highlight-text : Theme.text;
             width: 24px;
             height: 22px;
             image-fit: contain;
@@ -93,7 +98,21 @@ component ToolButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            if !root.toggle {
+                root.flash = true;
+                flash-timer.running = true;
+            }
+            root.clicked();
+        }
+    }
+    flash-timer := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            root.flash = false;
+            self.running = false;
+        }
     }
     Tooltip { text: @markdown("\{root.tip != "" ? root.tip : root.label != "" ? root.label : root.text}"); }
 }
@@ -149,6 +168,10 @@ export component MainWindow inherits Window {
     in-out property <Tool> tool: Tool.select;
     in property <[Mark]> marks;
     in property <bool> has-selection;
+    // Pages selected in the thumbnails.
+    in property <int> selected-pages;
+    // Turn the selected pages a quarter turn: 1 clockwise, -1 counter-clockwise.
+    callback rotate-pages(int);
     // Something was cut or copied in Select Object mode (in any window).
     in property <bool> can-paste-object;
     in property <int> redact-count;
@@ -195,6 +218,17 @@ export component MainWindow inherits Window {
 
     callback open-file();
     callback new-window();
+    // A new, empty PDF: pages are added by dropping files on the thumbnails.
+    callback new-document();
+    // Dropping files: where the thumbnail column is (window coordinates),
+    // and where the drop line is drawn (-1: none), relative to that column.
+    out property <length> thumbs-panel-x: thumbs-panel.absolute-position.x;
+    out property <length> thumbs-panel-y: thumbs-panel.absolute-position.y;
+    out property <length> thumbs-panel-width: thumbs-panel.width;
+    out property <length> thumbs-panel-height: thumbs-panel.height;
+    in property <length> drop-line-y: -1px;
+    // A file is being dragged over the window.
+    in property <bool> drag-hover;
     // Show Settings with the saved values (macOS: the app menu's item).
     callback open-settings();
     // Window menu: 0 minimize, 1 zoom, 2 next window, 3 previous window.
@@ -242,6 +276,9 @@ export component MainWindow inherits Window {
     in-out property <RangeOp> range-op: RangeOp.none;
     in-out property <string> range-pages;
     in-out property <string> range-extra;
+    // Export Pages as Images: the formats this platform writes, and the one chosen.
+    in property <[string]> range-choices;
+    in-out property <int> range-choice;
     in-out property <string> range-error;
     in-out property <bool> split-open;
     in-out property <int> split-mode;
@@ -342,13 +379,14 @@ export component MainWindow inherits Window {
     MenuBar {
         Menu {
             title: "File";
-            MenuItem { title: "New Window"; shortcut: @keys(Control + N); activated => { root.new-window(); } }
+            MenuItem { title: "New"; shortcut: @keys(Control + N); activated => { root.new-document(); } }
+            MenuItem { title: "New Window"; shortcut: @keys(Control + Alt + N); activated => { root.new-window(); } }
             MenuItem { title: "Open…"; shortcut: @keys(Control + O); activated => { root.open-file(); } }
             MenuItem { title: "Save"; enabled: root.doc-loaded && root.dirty; shortcut: @keys(Control + S); activated => { root.save(); } }
             MenuItem { title: "Save As…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + S); activated => { root.save-as(); } }
             MenuItem { title: "Close"; shortcut: @keys(Control + W); activated => { root.close-doc(); } }
             MenuSeparator {}
-            MenuItem { title: "Export Pages as PNG…"; enabled: root.doc-loaded; shortcut: @keys(Control + E); activated => { root.show-range-dialog(RangeOp.export-png); } }
+            MenuItem { title: "Export Pages as Images…"; enabled: root.doc-loaded; shortcut: @keys(Control + E); activated => { root.show-range-dialog(RangeOp.export-images); } }
             MenuItem { title: "Export as Markdown…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + E); activated => { root.show-markdown(); } }
             MenuSeparator {}
             MenuItem { title: "Print…"; enabled: root.doc-loaded; shortcut: @keys(Control + P); activated => { root.show-print(); } }
@@ -375,6 +413,9 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "Pages";
+            MenuItem { title: "Rotate Left"; enabled: root.doc-loaded && root.selected-pages > 0; shortcut: @keys(Control + L); activated => { root.rotate-pages(-1); } }
+            MenuItem { title: "Rotate Right"; enabled: root.doc-loaded && root.selected-pages > 0; shortcut: @keys(Control + R); activated => { root.rotate-pages(1); } }
+            MenuSeparator {}
             MenuItem { title: "Remove Pages…"; enabled: root.doc-loaded && root.page-count > 1; shortcut: @keys(Control + Backspace); activated => { root.show-range-dialog(RangeOp.remove); } }
             MenuItem { title: "Extract Pages to New PDF…"; enabled: root.doc-loaded; activated => { root.show-range-dialog(RangeOp.extract); } }
             MenuItem { title: "Split Document…"; enabled: root.doc-loaded; activated => { root.show-split(); } }
@@ -392,7 +433,7 @@ export component MainWindow inherits Window {
             MenuSeparator {}
             MenuItem { title: "Fill Form…"; enabled: root.doc-loaded; activated => { root.show-form(); } }
             MenuSeparator {}
-            MenuItem { title: "Mark Selection for Redaction"; enabled: root.has-selection; activated => { root.mark-selection(); } }
+            MenuItem { title: "Mark Selection for Redaction"; enabled: root.has-selection; shortcut: @keys(Alt + Backspace); activated => { root.mark-selection(); } }
             MenuItem { title: "Mark All Search Results for Redaction"; enabled: root.doc-loaded && root.find-text != ""; activated => { root.mark-search-hits(); } }
             MenuItem { title: "Clear Redaction Marks"; enabled: root.redact-count > 0; activated => { root.clear-marks(); } }
             MenuSeparator {}
@@ -479,7 +520,7 @@ export component MainWindow inherits Window {
                     Rectangle { width: 8px; }
                     ToolButton { icon: @image-url("icons/prev.svg"); label: "Previous Page"; enabled: root.doc-loaded && root.current-page > 1; clicked => { root.go-to-page(root.current-page - 1); } }
                     Text {
-                        text: root.doc-loaded ? "Page " + root.current-page + " of " + root.page-count : "No document";
+                        text: !root.doc-loaded ? "No document" : root.page-count == 0 ? "No pages" : "Page " + root.current-page + " of " + root.page-count;
                         color: Theme.text;
                         vertical-alignment: center;
                         min-width: 110px;
@@ -496,16 +537,19 @@ export component MainWindow inherits Window {
                     ToolButton { icon: @image-url("icons/zoom-out.svg"); enabled: root.doc-loaded; label: "Zoom Out"; tip: "Zoom Out (" + root.mod-key + "−)"; clicked => { root.zoom-out(); } }
                     Text { text: root.zoom-percent + "%"; color: Theme.text; vertical-alignment: center; min-width: 48px; horizontal-alignment: center; }
                     ToolButton { icon: @image-url("icons/zoom-in.svg"); enabled: root.doc-loaded; label: "Zoom In"; tip: "Zoom In (" + root.mod-key + "+)"; clicked => { root.zoom-in(); } }
-                    ToolButton { icon: @image-url("icons/fit-width.svg"); label: "Fit Width"; tip: "Fit Width (" + root.mod-key + "9)"; enabled: root.doc-loaded; checked: root.fit-width; clicked => { root.zoom-fit(); } }
-                    ToolButton { icon: @image-url("icons/actual-size.svg"); label: "Actual Size"; tip: "Actual Size, 100% (" + root.mod-key + "0)"; enabled: root.doc-loaded; checked: root.doc-loaded && !root.fit-width && root.zoom-percent == 100; clicked => { root.zoom-actual(); } }
+                    ToolButton { icon: @image-url("icons/fit-width.svg"); label: "Fit Width"; toggle: true; tip: "Fit Width (" + root.mod-key + "9)"; enabled: root.doc-loaded; checked: root.fit-width; clicked => { root.zoom-fit(); } }
+                    ToolButton { icon: @image-url("icons/actual-size.svg"); label: "Actual Size"; toggle: true; tip: "Actual Size, 100% (" + root.mod-key + "0)"; enabled: root.doc-loaded; checked: root.doc-loaded && !root.fit-width && root.zoom-percent == 100; clicked => { root.zoom-actual(); } }
                     Rectangle { width: 8px; }
-                    ToolButton { icon: @image-url("icons/object.svg"); label: "Select Object"; tip: "Select Object: move, edit, cut and paste added text and signatures (" + root.mod-key + "1)"; checked: root.tool == Tool.object; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.object); } }
-                    ToolButton { icon: @image-url("icons/select.svg"); label: "Select Text Rectangle"; tip: "Select text with a rectangle (" + root.mod-key + "2)"; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
-                    ToolButton { icon: @image-url("icons/ibeam.svg"); label: "Select Text Along Lines"; tip: "Select text line by line (" + root.mod-key + "3)"; checked: root.tool == Tool.ibeam; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.ibeam); } }
-                    ToolButton { icon: @image-url("icons/text.svg"); label: "Add Text"; tip: "Add Text: click where it should start (" + root.mod-key + "4)"; checked: root.tool == Tool.add-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.add-text); } }
-                    ToolButton { icon: @image-url("icons/sign.svg"); label: "Sign"; tip: "Sign: place a saved signature (" + root.mod-key + "5)"; checked: root.tool == Tool.signature; enabled: root.doc-loaded; clicked => { root.show-signatures(); } }
-                    ToolButton { icon: @image-url("icons/redact-box.svg"); tint: false; label: "Redact Area"; tip: "Redact Area: drag boxes over what to remove (" + root.mod-key + "6)"; checked: root.tool == Tool.redact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact); } }
-                    ToolButton { icon: @image-url("icons/redact.svg"); label: "Redact Text Lines"; tip: "Redact Text Lines: drag along the text to remove (" + root.mod-key + "7)"; checked: root.tool == Tool.redact-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact-text); } }
+                    ToolButton { icon: @image-url("icons/rotate-ccw.svg"); label: "Rotate Left"; tip: "Rotate the selected pages counter-clockwise (" + root.mod-key + "L)"; enabled: root.doc-loaded && root.selected-pages > 0; clicked => { root.rotate-pages(-1); } }
+                    ToolButton { icon: @image-url("icons/rotate-cw.svg"); label: "Rotate Right"; tip: "Rotate the selected pages clockwise (" + root.mod-key + "R)"; enabled: root.doc-loaded && root.selected-pages > 0; clicked => { root.rotate-pages(1); } }
+                    Rectangle { width: 8px; }
+                    ToolButton { icon: @image-url("icons/object.svg"); label: "Select Object"; toggle: true; tip: "Select Object: move, edit, cut and paste added text and signatures (" + root.mod-key + "1)"; checked: root.tool == Tool.object; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.object); } }
+                    ToolButton { icon: @image-url("icons/select.svg"); label: "Select Text Rectangle"; toggle: true; tip: "Select text with a rectangle (" + root.mod-key + "2)"; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
+                    ToolButton { icon: @image-url("icons/ibeam.svg"); label: "Select Text Along Lines"; toggle: true; tip: "Select text line by line (" + root.mod-key + "3)"; checked: root.tool == Tool.ibeam; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.ibeam); } }
+                    ToolButton { icon: @image-url("icons/text.svg"); label: "Add Text"; toggle: true; tip: "Add Text: click where it should start (" + root.mod-key + "4)"; checked: root.tool == Tool.add-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.add-text); } }
+                    ToolButton { icon: @image-url("icons/sign.svg"); label: "Sign"; toggle: true; tip: "Sign: place a saved signature (" + root.mod-key + "5)"; checked: root.tool == Tool.signature; enabled: root.doc-loaded; clicked => { root.show-signatures(); } }
+                    ToolButton { icon: @image-url("icons/redact-box.svg"); tint: false; label: "Redact Area"; toggle: true; tip: "Redact Area: drag boxes over what to remove (" + root.mod-key + "6)"; checked: root.tool == Tool.redact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact); } }
+                    ToolButton { icon: @image-url("icons/redact.svg"); label: "Redact Text Lines"; toggle: true; tip: "Redact Text Lines: drag along the text to remove (" + root.mod-key + "7)"; checked: root.tool == Tool.redact-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact-text); } }
                     Rectangle { horizontal-stretch: 1; }
                     ToolButton { icon: @image-url("icons/print.svg"); label: "Print"; tip: "Print… (" + root.mod-key + "P)"; enabled: root.doc-loaded; clicked => { root.show-print(); } }
                 }
@@ -552,9 +596,19 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 vertical-stretch: 1;
                 // ---- Thumbnails ----
-                if root.doc-loaded: Rectangle {
-                    width: 168px;
+                thumbs-panel := Rectangle {
+                    width: root.doc-loaded ? 168px : 0px;
+                    visible: root.doc-loaded;
                     background: Theme.card-bg;
+                    if root.page-count == 0: Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        y: 24px;
+                        text: "Drop PDFs or images here to add pages.";
+                        color: Theme.muted-text;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
                     thumb-view := ScrollView {
                         content-y <=> root.thumbs-scroll-y;
                         VerticalLayout {
@@ -594,6 +648,15 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                    // Where dropped files go.
+                    if root.drop-line-y >= 0px: Rectangle {
+                        x: 6px;
+                        y: root.drop-line-y - 1.5px;
+                        width: parent.width - 12px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.highlight;
                     }
                 }
                 if root.doc-loaded: Rectangle { width: 1px; background: Theme.hairline; }
@@ -682,7 +745,7 @@ export component MainWindow inherits Window {
                     if !root.doc-loaded: VerticalBox {
                         alignment: center;
                         Image { source: root.app-icon; width: 128px; height: 128px; opacity: 0.8; x: (parent.width - self.width) / 2; }
-                        Text { text: "Open a PDF to get started"; color: Theme.muted-text; font-size: root.base-font-size * 1.3; horizontal-alignment: center; }
+                        Text { text: root.drag-hover ? "Drop to open" : "Open a PDF, or drop one here, to get started"; color: Theme.muted-text; font-size: root.base-font-size * 1.3; horizontal-alignment: center; }
                         HorizontalBox {
                             alignment: center;
                             Button { text: "Open…"; primary: true; clicked => { root.open-file(); } }
@@ -710,16 +773,19 @@ export component MainWindow inherits Window {
 
     // ---- Dialogs (last, so they cover the window) ----
     if root.range-op != RangeOp.none: PageRangeDialog {
-        title: root.range-op == RangeOp.export-png ? "Export Pages as PNG"
+        title: root.range-op == RangeOp.export-images ? "Export Pages as Images"
             : root.range-op == RangeOp.remove ? "Remove Pages" : "Extract Pages";
-        hint: root.range-op == RangeOp.export-png ? "One PNG file per page is written to the folder you choose next."
+        hint: root.range-op == RangeOp.export-images ? "One image file per page is written to the folder you choose next."
             : root.range-op == RangeOp.remove ? "The pages are removed from the open document. Save to keep the change."
             : "Copies of the pages, in the order given, are saved as a new PDF. The open document is not changed.";
-        ok-text: root.range-op == RangeOp.remove ? "Remove" : root.range-op == RangeOp.export-png ? "Export…" : "Extract…";
+        ok-text: root.range-op == RangeOp.remove ? "Remove" : root.range-op == RangeOp.export-images ? "Export…" : "Extract…";
         page-count: root.page-count;
         pages <=> root.range-pages;
-        extra-label: root.range-op == RangeOp.export-png ? "Resolution (DPI)" : "";
+        extra-label: root.range-op == RangeOp.export-images ? "Resolution (DPI)" : "";
         extra <=> root.range-extra;
+        choice-label: root.range-op == RangeOp.export-images ? "Format" : "";
+        choices: root.range-choices;
+        choice <=> root.range-choice;
         error: root.range-error;
         edit-op: root.edit-op;
         edit-serial: root.edit-serial;

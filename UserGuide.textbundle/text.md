@@ -8,7 +8,7 @@
 
 **Version 1.0.0**
 
-PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails, select, copy and find text, fill in forms, add text and signatures, redact information so it cannot be recovered, print, export pages as PNG images or the whole document as Markdown, and split, extract and remove pages. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
+PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails, select, copy and find text, fill in forms, add text and signatures, redact information so it cannot be recovered, print, export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown, and split, extract and remove pages. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
 ---
 
@@ -32,7 +32,7 @@ PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows.
 
 When you launch PumaPDF, it shows an empty window with an **Open…** button. Click it, or choose **File > Open…** (**Cmd+O** on macOS, **Ctrl+O** on Windows and Linux), and pick a PDF. The document opens at **Fit Width**, so the widest page fills the window.
 
-Each PDF has its own window, with its own pages, tools, marks and undo history. **Open…** uses the current window when it is empty and opens a new window otherwise; you can pick several files at once. **File > New Window** (**Ctrl/Cmd+N**) opens an empty window. **Close** (**Ctrl/Cmd+W**) closes the window, or, in the last window, just the document. Settings are shared by all windows.
+Each PDF has its own window, with its own pages, tools, marks and undo history. **Open…** uses the current window when it is empty and opens a new window otherwise; you can pick several files at once. **File > New Window** (**Ctrl/Cmd+Alt/Option+N**) opens an empty window. **Close** (**Ctrl/Cmd+W**) closes the window, or, in the last window, just the document. Settings are shared by all windows.
 
 You can also open a PDF from the command line:
 
@@ -56,10 +56,11 @@ pumapdf-gui ~/Documents/report.pdf
 | **Page N of M** | The current page, which is the page at the top part of the view. |
 | **−**, **+** and the percentage | Zoom out and in. 100% shows a page at its printed size on a 96 DPI screen. |
 | **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming with **−** or **+** turns it off. |
+| **Rotate Left** and **Rotate Right** (circular arrows) | Turn the pages selected in the thumbnails a quarter turn counter-clockwise or clockwise; press again to keep turning. They are available when at least one page is selected. Each turn can be undone. |
 | **Select**, **Text**, **Sign**, **Redact** | Choose what a drag or click on a page does: select text, add text, place a signature, or mark an area for redaction. See [Page Tools](#page-tools). |
 | **Print…** | Prints the document. See [Printing](#printing). |
 
-Export PNG, Split and Remove Pages are in the **File** and **Pages** menus.
+Export Pages as Images, Split and Remove Pages are in the **File** and **Pages** menus.
 
 ### The Page Thumbnails
 
@@ -96,10 +97,10 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | Menu | Items |
 |------|-------|
 | **PumaPDF** (macOS) | About PumaPDF, Settings… (**Cmd+,**), Quit |
-| **File** | New Window (**Ctrl/Cmd+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
+| **File** | New (**Ctrl/Cmd+N**), New Window (**Ctrl/Cmd+Alt/Option+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as Images… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
 | **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
-| **Pages** | Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
-| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction, Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
+| **Pages** | Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
+| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
 | **View** | Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
@@ -122,15 +123,16 @@ The page tools ask for pages as a page range. Page numbers start at 1, and parts
 
 If a range is wrong, for example a page that does not exist, the dialog says so and stays open.
 
-### Exporting Pages as PNG
+### Exporting Pages as Images
 
-![Export Pages as PNG](assets/export_png_dialog.png)
+![Export Pages as Images](assets/export_png_dialog.png)
 
-1. Choose **File > Export Pages as PNG…**.
-2. Enter the pages and the resolution in dots per inch (18 to 1200). 150 DPI suits the screen, 300 DPI suits printing. PumaPDF remembers the resolution you used last.
-3. Click **Export…** and choose a folder.
+1. Choose **File > Export Pages as Images…**.
+2. Enter the pages and the resolution in dots per inch (18 to 1200). 150 DPI suits the screen, 300 DPI suits printing.
+3. Choose the **Format**: PNG, JPEG (quality 90) or TIFF, and on macOS also HEIC and JPEG 2000 (written by macOS). PumaPDF remembers the resolution and format you used last.
+4. Click **Export…** and choose a folder.
 
-Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on, numbered by its page number in the document. Form fields and annotations are included, on a white background.
+Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on (`.jpg`, `.tif`, `.heic` or `.jp2` for the other formats), numbered by its page number in the document. Form fields and annotations are included, on a white background.
 
 ### Splitting a Document
 
@@ -147,6 +149,12 @@ The parts are saved as `<document>-part01.pdf`, `<document>-part02.pdf` and so o
 ### Extracting Pages to a New PDF
 
 Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where to save. The pages are copied in the order you give, so `3,1` puts page 3 first, and a page can be listed more than once. The open document is not changed.
+
+### Adding Pages and Building a New PDF
+
+Drag PDFs or images from the desktop onto the page thumbnails. A line between the thumbnails shows where they go; drop and the pages are inserted there, in the order of the files, and selected. Images (PNG, JPEG, TIFF, JPEG 2000, and HEIC on macOS) each become a page: at their own size when the file gives a resolution, otherwise fitted to a Letter page. Each drop can be undone. On Linux the line cannot follow the pointer, so the files go after the selected pages, or at the end.
+
+**File > New** (**Ctrl/Cmd+N**) starts an empty document, in a new window when the current one shows a document. Drop files on its thumbnail column to add pages, then save. Dropping files on an empty window opens a single PDF, or starts a new document with the files.
 
 ### Removing Pages
 

@@ -49,6 +49,10 @@ export component PageRangeDialog inherits DialogScrim {
     // An optional second field; hidden when `extra-label` is empty.
     in property <string> extra-label;
     in-out property <string> extra;
+    // An optional list to choose from; hidden when `choice-label` is empty.
+    in property <string> choice-label;
+    in property <[string]> choices;
+    in-out property <int> choice;
     in property <string> error;
     in property <int> edit-op;
     in property <int> edit-serial;
@@ -81,6 +85,16 @@ export component PageRangeDialog inherits DialogScrim {
                 edit-op: root.edit-op;
                 edit-serial: root.edit-serial;
                 accepted => { root.ok(); }
+            }
+        }
+        if root.choice-label != "": HorizontalBox {
+            padding: 0px;
+            Label { text: root.choice-label; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: root.choices;
+                current-index <=> root.choice;
+                accessible-label: root.choice-label;
             }
         }
         if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }

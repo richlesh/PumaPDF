@@ -136,6 +136,27 @@ impl Document {
         })
     }
 
+    /// A page's `/Rotate` in quarter turns clockwise (0 to 3).
+    pub fn rotation(&self, page: usize) -> Result<u8> {
+        Ok(match self.page(page)?.rotation()? {
+            PdfPageRenderRotation::None => 0,
+            PdfPageRenderRotation::Degrees90 => 1,
+            PdfPageRenderRotation::Degrees180 => 2,
+            PdfPageRenderRotation::Degrees270 => 3,
+        })
+    }
+
+    /// Turn each of `pages` by `quarter_turns` clockwise (negative turns
+    /// counter-clockwise). Only the page's `/Rotate` changes; its content and
+    /// anything placed on it turn with it.
+    pub fn rotate_pages(&mut self, pages: &[usize], quarter_turns: i32) -> Result<()> {
+        for &page in pages {
+            let now = self.rotation(page)? as i32;
+            self.set_rotation(page, (now + quarter_turns).rem_euclid(4) as u8)?;
+        }
+        Ok(())
+    }
+
     /// Set a page's `/Rotate` in quarter turns clockwise (tests and tools).
     pub fn set_rotation(&mut self, page: usize, quarter_turns: u8) -> Result<()> {
         let mut p = self.page(page)?;
@@ -152,6 +173,24 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_rotate_both_ways_and_survive_a_save() {
+        let mut doc = crate::document::testing::numbered_pdf(3);
+        doc.rotate_pages(&[0, 2], 1).unwrap();
+        assert_eq!(doc.rotation(0).unwrap(), 1);
+        assert_eq!(doc.rotation(1).unwrap(), 0);
+        assert_eq!(doc.page_size(0).unwrap(), (792.0, 612.0), "shown landscape");
+        doc.rotate_pages(&[0], -1).unwrap();
+        doc.rotate_pages(&[2], -2).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap(), None).unwrap();
+        assert_eq!(doc.rotation(0).unwrap(), 0);
+        assert_eq!(
+            doc.rotation(2).unwrap(),
+            3,
+            "counter-clockwise past zero wraps"
+        );
+    }
     use crate::document::testing::{pdf_with, Item};
 
     fn doc_with_square() -> Document {

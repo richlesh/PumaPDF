@@ -29,8 +29,12 @@ glowingcat-rust-kit.workspace = true
 # Slint 1.18's winit backend so there is one objc2 in the graph.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.2"
-objc2-foundation = { version = "0.2.2", features = ["NSString"] }
-objc2-app-kit = { version = "0.2.2", features = ["NSMenu", "NSMenuItem", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.2.2", features = ["NSString", "NSGeometry", "NSArray"] }
+objc2-app-kit = { version = "0.2.2", features = ["NSMenu", "NSMenuItem", "NSApplication", "NSResponder", "NSEvent", "NSScreen"] }
+
+# Windows: the pointer position while files are dragged over a window.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 glowingcat-rust-kit-build.workspace = true

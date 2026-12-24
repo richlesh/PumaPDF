@@ -19,6 +19,8 @@ use std::time::Duration;
 
 slint::include_modules!();
 
+#[path = "dropping.rs"]
+mod dropping;
 #[path = "tools.rs"]
 mod tools;
 
@@ -93,6 +95,8 @@ pub struct Ctl {
     redact_save: Option<(PathBuf, Option<After>)>,
     /// What to do once a redacting save has finished.
     after_redact: Option<After>,
+    /// Files dragged onto the window from the desktop.
+    drops: dropping::DropState,
 }
 
 /// One undo step: the PDF and the redaction marks not yet applied. Steps
@@ -368,6 +372,7 @@ impl Ctl {
         self.snapshot();
         self.saved_at = Some(self.hpos);
         self.selection.clear();
+        self.selection_changed();
         self.anchor = 0;
         self.current = 0;
         self.tools_reset();
@@ -454,6 +459,7 @@ impl Ctl {
         self.dirty = self.saved_at != Some(to);
         if !same_pdf {
             self.selection.clear();
+            self.selection_changed();
             self.tools_reset();
             self.reload_pages();
             self.go_to_page(self.current.min(self.page_count().saturating_sub(1)));
@@ -676,6 +682,48 @@ impl Ctl {
             }
         }
         self.selection = selection;
+        self.selection_changed();
+    }
+
+    /// Tell the window how many pages are selected (for Rotate).
+    fn selection_changed(&self) {
+        self.window()
+            .set_selected_pages(self.selection.len() as i32);
+    }
+
+    /// Turn the selected pages a quarter turn clockwise (`turns` 1) or
+    /// counter-clockwise (-1). The selection stays, so they can turn again.
+    fn rotate_selected(&mut self, turns: i32) {
+        let pages: Vec<usize> = self.selection.iter().copied().collect();
+        let Some(doc) = self.doc.clone() else { return };
+        if pages.is_empty() {
+            return;
+        }
+        if let Err(e) = doc.lock().unwrap().rotate_pages(&pages, turns) {
+            return self.show_message("Could not rotate", &e.to_string());
+        }
+        self.dirty = true;
+        self.snapshot();
+        self.tools.object = None;
+        self.tools.region = None;
+        self.tools.selection_rects.clear();
+        self.tools.selection_text.clear();
+        self.tools.chars.clear();
+        self.reload_pages();
+        self.sync_tool_flags();
+        self.rebuild_marks();
+        self.update_title();
+        self.refresh_view();
+        let n = pages.len();
+        self.set_status(&format!(
+            "Rotated {n} page{} {}. Save to keep it.",
+            if n == 1 { "" } else { "s" },
+            if turns > 0 {
+                "clockwise"
+            } else {
+                "counter-clockwise"
+            }
+        ));
     }
 
     fn thumb_clicked(&mut self, i: usize, toggle: bool, extend: bool) {
@@ -734,6 +782,7 @@ impl Ctl {
         self.dirty = true;
         let first = list.iter().copied().min().unwrap_or(0);
         self.selection.clear();
+        self.selection_changed();
         // Redaction marks stay on the pages that are left.
         let removed: BTreeSet<usize> = list.iter().copied().collect();
         let marks: Vec<_> = self
@@ -763,6 +812,13 @@ impl Ctl {
         let Some(doc) = self.doc.clone() else {
             return false;
         };
+        if self.page_count() == 0 {
+            self.show_message(
+                "Nothing to save yet",
+                "The document has no pages. Drag PDFs or images onto the thumbnail column to add some.",
+            );
+            return false;
+        }
         let result = match &self.password {
             None => doc.lock().unwrap().save(&path),
             // Write the protected file again with its password.
@@ -975,11 +1031,19 @@ fn show_range_dialog(c: &Shared, op: RangeOp) {
     let w = ctl.window();
     let current = (ctl.current + 1).to_string();
     let pages = match op {
-        RangeOp::ExportPng => ctl.default_range(format!("1-{}", ctl.page_count())),
+        RangeOp::ExportImages => ctl.default_range(format!("1-{}", ctl.page_count())),
         _ => ctl.default_range(current),
     };
     w.set_range_pages(pages.into());
     w.set_range_extra(ctl.settings.png_dpi.to_string().into());
+    let formats = pumapdf_core::ExportFormat::available();
+    let names: Vec<SharedString> = formats.iter().map(|f| f.name().into()).collect();
+    w.set_range_choices(slint::ModelRc::new(VecModel::from(names)));
+    let last = pumapdf_core::ExportFormat::from_name(&ctl.settings.export_format);
+    w.set_range_choice(
+        last.and_then(|f| formats.iter().position(|&g| g == f))
+            .unwrap_or(0) as i32,
+    );
     w.set_range_error(SharedString::new());
     w.set_range_op(op);
 }
@@ -993,7 +1057,7 @@ fn range_ok(c: &Shared) {
         Err(e) => return w.set_range_error(e.to_string().into()),
     };
     match op {
-        RangeOp::ExportPng => {
+        RangeOp::ExportImages => {
             let dpi: u32 = match w.get_range_extra().trim().parse() {
                 Ok(d) if (18..=1200).contains(&d) => d,
                 _ => {
@@ -1002,16 +1066,23 @@ fn range_ok(c: &Shared) {
                     )
                 }
             };
+            let formats = pumapdf_core::ExportFormat::available();
+            let format = formats
+                .get(w.get_range_choice().max(0) as usize)
+                .copied()
+                .unwrap_or(pumapdf_core::ExportFormat::Png);
             w.set_range_op(RangeOp::None);
             let start = {
                 let mut ctl = c.borrow_mut();
                 ctl.settings.png_dpi = dpi;
+                ctl.settings.export_format = format.name().into();
                 ctl.share_settings();
                 ctl.path
                     .as_ref()
                     .and_then(|p| p.parent().map(Path::to_path_buf))
             };
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export PNG files to folder");
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title(format!("Export {} files to folder", format.name()));
             if let Some(dir) = start {
                 dialog = dialog.set_directory(dir);
             }
@@ -1023,15 +1094,19 @@ fn range_ok(c: &Shared) {
                 let dir = dir.path().to_path_buf();
                 let ctl = c.borrow();
                 let stem = ctl.stem();
-                ctl.run_task("Exporting PNG files…", move |doc| {
-                    let files = doc.export_png(&list, dpi as f32, &dir, &stem)?;
-                    Ok(format!(
-                        "Exported {} PNG file{} to {}",
-                        files.len(),
-                        plural(files.len()),
-                        dir.display()
-                    ))
-                });
+                ctl.run_task(
+                    &format!("Exporting {} files…", format.name()),
+                    move |doc| {
+                        let files = doc.export_images(&list, dpi as f32, &dir, &stem, format)?;
+                        Ok(format!(
+                            "Exported {} {} file{} to {}",
+                            files.len(),
+                            format.name(),
+                            plural(files.len()),
+                            dir.display()
+                        ))
+                    },
+                );
             });
         }
         RangeOp::Remove => {
@@ -1175,6 +1250,7 @@ fn tick(c: &Shared) {
     let Ok(mut ctl) = c.try_borrow_mut() else {
         return;
     };
+    ctl.drop_tick();
     let mut n = 0;
     while let Some(r) = ctl.renderer.try_recv() {
         ctl.apply_rendered(r);
@@ -1330,7 +1406,9 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         hold_history: false,
         redact_save: None,
         after_redact: None,
+        drops: dropping::DropState::default(),
     }));
+    dropping::watch(&w, c.borrow().drops.queue.clone());
     w.set_marks(c.borrow().tools.marks.clone().into());
     w.set_can_paste_object(tools::has_object_clip());
     w.set_window_names(WINDOW_NAMES.with(|m| m.clone()).into());
@@ -1371,8 +1449,20 @@ fn wire(w: &MainWindow, c: &Shared) {
         }
     });
     on!(on_open_settings, |c| open_settings(&c.borrow()));
+    on!(on_rotate_pages, |c, turns| c
+        .borrow_mut()
+        .rotate_selected(turns));
     on!(on_window_command, |c, command| window_command(c, command));
     on!(on_window_chosen, |_c, i| choose_window(i.max(0) as usize));
+    // File > New: an empty document here, or in a new window when this one
+    // already shows one.
+    on!(on_new_document, |c| {
+        if c.borrow().doc.is_none() {
+            c.borrow_mut().new_document();
+        } else if let Some(n) = new_window() {
+            n.borrow_mut().new_document();
+        }
+    });
     on!(on_new_window, |_c| {
         new_window();
     });
@@ -1872,6 +1962,43 @@ mod tests {
     }
 
     #[test]
+    fn rotate_turns_the_selected_pages_and_undoes() {
+        let (w, c, _dir, _) = with_doc(3);
+        assert_eq!(w.get_selected_pages(), 0, "nothing to rotate yet");
+        w.invoke_rotate_pages(1);
+        assert!(!w.get_dirty());
+        w.invoke_thumb_clicked(0, false, false);
+        w.invoke_thumb_clicked(2, true, false);
+        assert_eq!(w.get_selected_pages(), 2);
+        let rot = |p: usize| {
+            c.borrow()
+                .doc
+                .clone()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .rotation(p)
+                .unwrap()
+        };
+        w.invoke_rotate_pages(1);
+        assert_eq!((rot(0), rot(1), rot(2)), (1, 0, 1));
+        assert!(w.get_dirty());
+        assert_eq!(w.get_selected_pages(), 2, "still selected for another turn");
+        // The page is now shown landscape.
+        let (pw, ph) = c.borrow().layout.sizes[0];
+        assert!(pw > ph, "{pw} x {ph}");
+        w.invoke_rotate_pages(-1);
+        w.invoke_rotate_pages(-1);
+        assert_eq!(rot(0), 3);
+        w.invoke_undo();
+        w.invoke_undo();
+        assert_eq!(rot(0), 1);
+        w.invoke_undo();
+        assert_eq!(rot(0), 0);
+        assert!(!w.get_dirty());
+    }
+
+    #[test]
     fn thumbnail_clicks_select_toggle_and_extend() {
         let (w, c, _dir, _) = with_doc(6);
         w.invoke_thumb_clicked(1, false, false);
@@ -1920,14 +2047,21 @@ mod tests {
     }
 
     #[test]
-    fn png_export_rejects_a_bad_resolution() {
+    fn image_export_offers_formats_and_rejects_a_bad_resolution() {
         let (w, _c, _dir, _) = with_doc(1);
-        w.invoke_show_range_dialog(RangeOp::ExportPng);
+        w.invoke_show_range_dialog(RangeOp::ExportImages);
         assert_eq!(w.get_range_pages(), "1-1");
         assert_eq!(w.get_range_extra(), "150");
         w.set_range_extra("5000".into());
         w.invoke_range_ok();
         assert!(w.get_range_error().contains("1200"));
+        // The formats this platform writes, PNG first.
+        let names: Vec<String> = (0..w.get_range_choices().row_count())
+            .map(|i| w.get_range_choices().row_data(i).unwrap().to_string())
+            .collect();
+        assert_eq!(names[..3], ["PNG", "JPEG", "TIFF"]);
+        assert_eq!(names.len(), if cfg!(target_os = "macos") { 5 } else { 3 });
+        assert_eq!(w.get_range_choice(), 0);
     }
 
     #[test]
@@ -2111,6 +2245,65 @@ mod tests {
         w.invoke_unsaved_cancel();
         assert!(w.get_dirty(), "nothing was lost");
         WINDOWS.with(|ws| ws.borrow_mut().clear());
+    }
+
+    #[test]
+    fn new_documents_start_empty_and_take_dropped_files() {
+        let (w, c) = window();
+        w.invoke_new_document();
+        assert!(w.get_doc_loaded());
+        assert_eq!(w.get_page_count(), 0);
+        assert_eq!(w.get_doc_title(), "Untitled.pdf");
+        let dir = tempfile::tempdir().unwrap();
+        let three = dir.path().join("three.pdf");
+        numbered_pdf(3).save(&three).unwrap();
+        let png = dir.path().join("photo.png");
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([0, 0, 255, 255]))
+            .save(&png)
+            .unwrap();
+        // Nothing to save while there are no pages.
+        c.borrow_mut().save_to(dir.path().join("empty.pdf"));
+        assert!(w.get_show_message());
+        w.set_show_message(false);
+        // Hovering over the (empty) column shows the line at the top.
+        let (px, py) = (w.get_thumbs_panel_x(), w.get_thumbs_panel_y());
+        c.borrow_mut().drop_hover(Some((px + 20.0, py + 30.0)));
+        assert_eq!(c.borrow().drops.at, Some(0));
+        assert!(w.get_drop_line_y() >= 0.0);
+        c.borrow_mut().drop_files(Some(0), vec![three.clone()]);
+        assert_eq!(w.get_page_count(), 3);
+        // A redaction mark on page 2 moves down when pages go in before it.
+        c.borrow_mut()
+            .tools
+            .redact_marks
+            .push((1, pumapdf_core::Rect::new(10.0, 10.0, 50.0, 50.0)));
+        // Between the first and second thumbnails.
+        let t0 = w.get_thumbs().row_data(0).unwrap().height;
+        c.borrow_mut()
+            .drop_hover(Some((px + 20.0, py + 10.0 + t0 + 26.0 + 8.0)));
+        assert_eq!(c.borrow().drops.at, Some(1));
+        // Outside the column: nowhere to drop.
+        c.borrow_mut().drop_hover(Some((px + 600.0, py + 30.0)));
+        assert_eq!(c.borrow().drops.at, None);
+        c.borrow_mut()
+            .drop_files(Some(1), vec![png.clone(), dir.path().join("notes.txt")]);
+        assert_eq!(w.get_page_count(), 4);
+        assert_eq!(c.borrow().tools.redact_marks[0].0, 2);
+        assert_eq!(
+            c.borrow().selection,
+            BTreeSet::from([1]),
+            "the new page is selected"
+        );
+        let doc = c.borrow().doc.clone().unwrap();
+        let (pw, ph) = doc.lock().unwrap().page_size(1).unwrap();
+        assert!(
+            pw > ph,
+            "a landscape image gets a landscape page: {pw} x {ph}"
+        );
+        assert!(doc.lock().unwrap().page_text(2).unwrap().contains("Page 2"));
+        // One undo removes the image page again.
+        w.invoke_undo();
+        assert_eq!(w.get_page_count(), 3);
     }
 
     #[test]

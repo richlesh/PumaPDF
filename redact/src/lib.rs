@@ -17,6 +17,7 @@
 
 mod apply;
 mod find;
+pub mod images;
 pub mod protect;
 mod sanitize;
 pub mod testing;
@@ -101,6 +102,8 @@ pub enum Error {
     WrongPassword,
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("image: {0}")]
+    Image(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

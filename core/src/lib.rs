@@ -26,7 +26,7 @@ pub mod text;
 pub mod textbundle;
 pub mod view;
 
-pub use document::Document;
+pub use document::{Document, ExportFormat};
 pub use forms::{FieldKind, FieldValue, FormField};
 pub use objects::{MovableItem, TextInfo};
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
