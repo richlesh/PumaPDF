@@ -6,7 +6,7 @@ import { Theme, ClipField, DialogScrim } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { Swatch, HlCell } from "@glowingcat/highlight.slint";
 import { AiEndpointRows } from "@glowingcat/ai.slint";
-import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog } from "dialogs.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog, OcrDialog } from "dialogs.slint";
 export { FieldRow }
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
@@ -470,6 +470,15 @@ export component MainWindow inherits Window {
     in-out property <bool> show-result;
     in-out property <bool> show-password;
     in-out property <bool> show-go-to-page;
+    // Recognize Text (OCR).
+    in-out property <bool> show-ocr-dialog;
+    in-out property <int> ocr-scope;
+    in property <[string]> ocr-languages;
+    in-out property <int> ocr-language;
+    in property <string> ocr-engine;
+    in property <string> ocr-error;
+    callback show-ocr();
+    callback ocr-ok();
     in-out property <string> go-to-page-text;
     in-out property <string> password-file;
     in-out property <string> password-text;
@@ -525,7 +534,7 @@ export component MainWindow inherits Window {
         || root.show-settings || root.show-unsaved || root.show-message
         || root.range-op != RangeOp.none || root.split-open
         || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
-        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page || root.show-contact-sheet;
+        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page || root.show-contact-sheet || root.show-ocr-dialog;
     out property <bool> dialog-open: root.modal;
 
     // On macOS, About and Settings go in the application menu (see
@@ -593,6 +602,8 @@ export component MainWindow inherits Window {
             MenuItem { title: "Mark Selection for Redaction"; enabled: root.has-selection; shortcut: @keys(Alt + Backspace); activated => { root.mark-selection(); } }
             MenuItem { title: "Mark All Search Results for Redaction"; enabled: root.doc-loaded && root.find-text != ""; activated => { root.mark-search-hits(); } }
             MenuItem { title: "Clear Redaction Marks"; enabled: root.redact-count > 0; activated => { root.clear-marks(); } }
+            MenuSeparator {}
+            MenuItem { title: "Recognize Text (OCR)…"; enabled: root.doc-loaded && root.page-count > 0; activated => { root.show-ocr(); } }
             MenuSeparator {}
             MenuItem { title: "Selection as Markdown Table (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(0); } }
             MenuItem { title: "Selection as LaTeX Formula (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(1); } }
@@ -1076,6 +1087,17 @@ export component MainWindow inherits Window {
         moved(to) => { root.sheet-moved(to); }
         open-page(i) => { root.show-contact-sheet = false; root.thumb-clicked(i, false, false); keys.focus(); }
         close => { root.show-contact-sheet = false; keys.focus(); }
+    }
+    if root.show-ocr-dialog: OcrDialog {
+        selected-count: root.selected-pages;
+        page-count: root.page-count;
+        scope <=> root.ocr-scope;
+        languages: root.ocr-languages;
+        language <=> root.ocr-language;
+        engine: root.ocr-engine;
+        error: root.ocr-error;
+        ok => { root.ocr-ok(); }
+        cancel => { root.show-ocr-dialog = false; keys.focus(); }
     }
     if root.show-go-to-page: GoToPageDialog {
         page-count: root.page-count;

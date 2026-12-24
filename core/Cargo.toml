@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "PDF engine for PumaPDF: rendering, PNG export and page editing on PDFium"
+description = "PDF engine for PumaPDF: rendering, image export, page editing and OCR text layers on PDFium"
 
 [dependencies]
 thiserror.workspace = true
@@ -15,6 +15,13 @@ pdfium-render.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 tempfile.workspace = true
+
+# OCR on macOS: the Vision framework.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSRange", "NSString"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
+objc2-vision = { version = "0.3.2", features = ["VNRequest", "VNRecognizeTextRequest", "VNRequestHandler", "VNObservation", "VNTypes", "objc2-core-foundation"] }
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -26,4 +33,12 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Printing",
     "Win32_Storage_Xps",
+    # OCR (Windows.Media.Ocr).
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_System_WinRT",
 ] }

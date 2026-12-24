@@ -23,6 +23,9 @@ pub struct Prefs {
     /// Resolution last used for PNG export.
     #[serde(default = "default_png_dpi")]
     pub png_dpi: u32,
+    /// OCR language last used (the engine's code).
+    #[serde(default)]
+    pub ocr_language: String,
     /// Image format last used for Export Pages as Images (its name).
     #[serde(default)]
     pub export_format: String,

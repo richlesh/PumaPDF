@@ -176,6 +176,24 @@ enum Command {
         #[arg(long, default_value_t = 1.2)]
         line_spacing: f32,
     },
+    /// Recognize the text of scanned pages (OCR) and add it as an invisible
+    /// layer, so it can be selected and searched. Pages with text are skipped.
+    Ocr {
+        /// The PDF to read (not needed with --languages).
+        #[arg(required_unless_present = "languages")]
+        input: Option<PathBuf>,
+        #[arg(short, long, required_unless_present = "languages")]
+        output: Option<PathBuf>,
+        /// Pages to recognize (default: all).
+        #[arg(short, long, default_value = "all")]
+        pages: String,
+        /// Language code from --languages (default: English).
+        #[arg(short, long)]
+        language: Option<String>,
+        /// List the languages the OCR engine reads, and stop.
+        #[arg(long)]
+        languages: bool,
+    },
     /// Place a PNG (alpha is kept) on a page.
     AddImage {
         input: PathBuf,
@@ -571,6 +589,53 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             doc.save(&output)?;
             lines.push(output.display().to_string());
         }
+        Command::Ocr {
+            input,
+            output,
+            pages: spec,
+            language,
+            languages,
+        } => {
+            use pumapdf_core::ocr;
+            let langs = ocr::languages()?;
+            if languages {
+                lines.push(format!("{} languages:", ocr::engine_name()));
+                lines.extend(langs.iter().map(|l| format!("{}\t{}", l.code, l.name)));
+                return Ok(lines);
+            }
+            let (Some(input), Some(output)) = (input, output) else {
+                return Err(anyhow::anyhow!("give the input PDF and -o OUTPUT"));
+            };
+            let lang = match language {
+                Some(code) => langs
+                    .iter()
+                    .find(|l| l.code.eq_ignore_ascii_case(&code))
+                    .map(|l| l.code.clone())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("{code:?} is not an OCR language here; see --languages")
+                    })?,
+                None => langs[ocr::default_index(&langs).unwrap_or(0)].code.clone(),
+            };
+            let mut doc = open(&input)?;
+            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
+            let (mut done, mut words) = (0, 0);
+            for &p in &pages {
+                if doc.text_char_count(p)? >= ocr::TEXT_PAGE_CHARS {
+                    continue;
+                }
+                let n = doc.ocr_page(p, &lang)?;
+                if n > 0 {
+                    done += 1;
+                    words += n;
+                }
+            }
+            doc.save(&output)?;
+            lines.push(format!(
+                "{words} words on {done} of {} pages; {}",
+                pages.len(),
+                output.display()
+            ));
+        }
         Command::AddImage {
             input,
             output,
@@ -654,6 +719,40 @@ mod tests {
         run(Cli::try_parse_from(
             std::iter::once("pumapdf").chain(args.iter().copied()),
         )?)
+    }
+
+    #[test]
+    fn ocr_lists_languages_and_makes_a_scan_searchable() {
+        if pumapdf_core::ocr::languages().is_err() {
+            eprintln!("no OCR engine here; skipped");
+            return;
+        }
+        let langs = cli(&["ocr", "--languages"]).unwrap();
+        assert!(langs.len() > 1, "{langs:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let picture = numbered_pdf(1).render_dpi(0, 300.0).unwrap();
+        let mut scan = Document::new_empty().unwrap();
+        scan.insert_image_page(0, &image::DynamicImage::ImageRgba8(picture), (612.0, 792.0))
+            .unwrap();
+        let input = dir.path().join("scan.pdf");
+        scan.save(&input).unwrap();
+        let out = dir.path().join("out.pdf");
+        let lines = cli(&["ocr", input.to_str().unwrap(), "-o", out.to_str().unwrap()]).unwrap();
+        assert!(lines[0].contains("on 1 of 1 pages"), "{lines:?}");
+        assert!(Document::open(&out)
+            .unwrap()
+            .page_text(0)
+            .unwrap()
+            .contains("Page"));
+        assert!(cli(&[
+            "ocr",
+            input.to_str().unwrap(),
+            "-o",
+            "x.pdf",
+            "-l",
+            "xx-nope"
+        ])
+        .is_err());
     }
 
     fn sample(dir: &Path, pages: usize) -> String {

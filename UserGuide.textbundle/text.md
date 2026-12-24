@@ -8,7 +8,7 @@
 
 **Version 1.1.0**
 
-PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails and a contact sheet; select, copy and find text; fill in forms; add, move and edit text and signatures; redact information so it cannot be recovered; print; export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown; and build documents by inserting PDFs and images, reordering, rotating, splitting, extracting and removing pages. Every edit can be undone. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
+PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails and a contact sheet; select, copy and find text; fill in forms; add, move and edit text and signatures; redact information so it cannot be recovered; print; export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown; and build documents by inserting PDFs and images, reordering, rotating, splitting, extracting and removing pages. Recognize the text of scanned pages so it can be selected and searched. Every edit can be undone. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
 ---
 
@@ -106,7 +106,7 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | **File** | New (**Ctrl/Cmd+N**), New Window (**Ctrl/Cmd+Alt/Option+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as Images… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
 | **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
 | **Pages** | Import After Page N… or Import at End… (**Ctrl/Cmd+I**), Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
-| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
+| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Recognize Text (OCR)…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
 | **View** | Contact Sheet (**Ctrl/Cmd+Shift+C**), Go to Page… (**Ctrl/Cmd+Shift+N**), Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
@@ -284,6 +284,25 @@ With an AI service set up (see [AI Tools](#ai-tools)) two more options are avail
 
 Choose **File > Print…** (**Cmd+P** or **Ctrl+P**). Pick the printer, the pages (`all` or a page range), the number of copies and two-sided printing, and whether to print in grayscale or scale pages to the paper. On Windows pages are printed as images at up to 600 DPI.
 
+### Recognizing Text in Scans (OCR)
+
+A scanned page is a picture: its text cannot be selected, copied or found. **Tools > Recognize Text (OCR)…** reads the text with your computer's own OCR engine and adds it to the page as an invisible layer, word by word over the picture of each word. The page looks exactly the same, but you can now select and copy its text, find it with **Find…**, export it as Markdown, and redact it with **Redact Text Lines**. This is what makes a PDF "searchable".
+
+1. Select pages in the thumbnails if you want only some of them.
+2. Choose **Tools > Recognize Text (OCR)…**.
+3. Choose **Selected pages** or **Whole document**, and the **Language** of the text (English is chosen the first time; PumaPDF remembers your choice).
+4. Click **Recognize**. The status bar shows the progress; you can keep reading meanwhile.
+
+Pages that already have text, typed or recognized before, are skipped, so text is never doubled. The result is one step for **Undo** and is kept when you save. Nothing is sent over the network.
+
+| Platform | OCR engine | Languages |
+|----------|------------|-----------|
+| macOS | Apple Vision | About 30 languages, built into macOS |
+| Windows | Windows OCR | The languages with OCR support installed in **Settings > Time & language > Language & region**; add a language there to read it |
+| Linux | Tesseract, if installed | Install `tesseract-ocr` and a package per language, for example `sudo apt install tesseract-ocr tesseract-ocr-fra` |
+
+The optional AI tool **Read Selection as Text (AI)** instead shows the text of a region in a window, without adding it to the page.
+
 ### AI Tools
 
 AI features are optional and off until you set up a service in **Settings**:
@@ -404,6 +423,23 @@ The bundle holds `text.md`, `info.json` and an `assets/` folder. What the conver
 - Each image on a page is saved as `assets/page3-img1.png` and linked where it sits among the text.
 
 An existing bundle that has files in it is not touched unless you add `--overwrite`; that replaces `text.md`, `info.json` and `assets/` and leaves any other file in the folder. Scanned pages have no text to read, so they give no output until the OCR step of a later release.
+### Recognizing Text from the Command Line
+
+`pumapdf ocr` adds the invisible text layer to scanned pages, as **Recognize Text (OCR)** does:
+
+```bash
+pumapdf ocr --languages                              # the languages this computer reads
+pumapdf ocr scan.pdf -o searchable.pdf               # every page without text, in English
+pumapdf ocr scan.pdf -o searchable.pdf -p 2-5 -l fr-FR
+```
+
+| Option | Meaning |
+|--------|---------|
+| `-o`, `--output` | The PDF to write |
+| `-p`, `--pages` | Pages to recognize (default: all); pages with text are skipped |
+| `-l`, `--language` | A language code from `--languages` (default: English) |
+| `--languages` | List the languages and stop |
+
 ### Forms, Text and Signature Images from the Command Line
 
 These commands never change the input file; they write a new PDF with `-o`. Page numbers start at 1. Positions are in points (72 per inch), measured from the bottom left corner of the page.

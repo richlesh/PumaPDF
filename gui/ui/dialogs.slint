@@ -436,6 +436,62 @@ export component MarkdownDialog inherits DialogScrim {
     }
 }
 
+// Recognize text (OCR) on the selected pages or the whole document.
+export component OcrDialog inherits DialogScrim {
+    in property <int> selected-count;
+    in property <int> page-count;
+    // 0 the selected pages, 1 the whole document.
+    in-out property <int> scope;
+    in property <[string]> languages;
+    in-out property <int> language;
+    in property <string> engine;
+    in property <string> error;
+    callback ok();
+    callback cancel();
+    dismiss => { root.cancel(); }
+    Card {
+        card-width: 440px;
+        Title { text: "Recognize Text (OCR)"; }
+        Hint { text: "Reads the text in scanned pages with " + root.engine + " and adds it as an invisible layer over the scan, so the text can be selected, copied and found. The page looks the same. Pages that already have text are skipped."; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Pages"; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: [
+                    root.selected-count > 0 ? "Selected pages (" + root.selected-count + ")" : "Selected pages (none)",
+                    "Whole document (" + root.page-count + " pages)",
+                ];
+                current-index <=> root.scope;
+                accessible-label: "Pages";
+            }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Language"; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: root.languages;
+                current-index <=> root.language;
+                enabled: root.languages.length > 0;
+                accessible-label: "Language";
+            }
+        }
+        if root.error != "": Text { text: root.error; color: Theme.error-text; wrap: word-wrap; }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button {
+                text: "Recognize";
+                primary: true;
+                enabled: root.languages.length > 0 && (root.scope == 1 || root.selected-count > 0);
+                clicked => { root.ok(); }
+            }
+        }
+    }
+}
+
 export component PrintDialog inherits DialogScrim {
     in property <[string]> printers;
     in-out property <int> printer;

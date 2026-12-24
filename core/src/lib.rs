@@ -17,6 +17,7 @@ pub mod engine;
 pub mod forms;
 pub mod markdown;
 pub mod objects;
+pub mod ocr;
 pub mod pages;
 pub mod print;
 pub mod signatures;
@@ -56,6 +57,8 @@ pub enum Error {
     BundleExists(std::path::PathBuf),
     #[error("image error: {0}")]
     Image(#[from] image::ImageError),
+    #[error("OCR: {0}")]
+    Ocr(String),
     #[error("no form field named {0:?}")]
     NoSuchField(String),
     #[error("form field {0:?} is read-only")]

@@ -12,6 +12,10 @@ contact sheet, zoom and Undo/Redo for every edit.
   pages by dragging thumbnails or in the contact sheet; rotate, remove,
   extract and split pages; start a new document from scratch.
 - **Text**: select with a rectangle or line by line, copy, and find.
+- **OCR**: recognize the text of scanned pages with the system's engine
+  (Apple Vision on macOS, Windows OCR, Tesseract on Linux) and add it as an
+  invisible text layer, so scans become selectable and searchable. Language
+  choice, English by default; also `pumapdf ocr`.
 - **Editing**: add text and signature images, then move, edit, cut, copy,
   paste or delete them in Select Object mode; fill in forms.
 - **Redaction**: mark areas or lines of text as gray boxes (undoable), then
@@ -22,12 +26,12 @@ contact sheet, zoom and Undo/Redo for every edit.
 - **Protected PDFs**: open with the password; saving keeps it.
 
 The `pumapdf` command-line tool covers the page tools, text and Markdown
-export, forms, printing and redaction. See the [User Guide](UserGuide.textbundle/text.md)
+export, OCR, forms, printing and redaction. See the [User Guide](UserGuide.textbundle/text.md)
 and [PLAN.md](PLAN.md).
 
 | Crate | Use |
 |---|---|
-| `pumapdf-core` | The PDF engine: loads PDFium, renders pages, exports images, edits pages and forms, adds text and images |
+| `pumapdf-core` | The PDF engine: loads PDFium, renders pages, exports images, edits pages and forms, adds text and images, OCR text layers |
 | `pumapdf-redact` | Redaction with MuPDF and its verification; also image decoding and page reordering through MuPDF |
 | `pumapdf-ai` | The optional AI service clients (OpenAI-compatible and Anthropic) |
 | `pumapdf-cli` | The `pumapdf` command-line tool |

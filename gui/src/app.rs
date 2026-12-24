@@ -21,6 +21,8 @@ slint::include_modules!();
 
 #[path = "dropping.rs"]
 mod dropping;
+#[path = "ocr_tool.rs"]
+mod ocr_tool;
 #[path = "tools.rs"]
 mod tools;
 
@@ -49,6 +51,14 @@ enum TaskMsg {
     Redacted(PathBuf, Vec<u8>),
     /// Text to show in the result dialog: title and text.
     Result(String, String),
+    /// OCR finished: the pages that got a text layer, pages skipped because
+    /// they have text, words added, and the error that stopped it, if any.
+    Ocred {
+        pages: Vec<usize>,
+        skipped: usize,
+        words: usize,
+        error: Option<String>,
+    },
 }
 
 pub struct Ctl {
@@ -1328,6 +1338,12 @@ fn tick(c: &Shared) {
                 }
                 ctl.after_redact = None;
             }
+            TaskMsg::Ocred {
+                pages,
+                skipped,
+                words,
+                error,
+            } => ctl.ocr_done(pages, skipped, words, error),
             TaskMsg::Result(title, text) => {
                 ctl.set_status("");
                 let w = ctl.window();
@@ -1501,6 +1517,8 @@ fn wire(w: &MainWindow, c: &Shared) {
         }
     });
     on!(on_open_settings, |c| open_settings(&c.borrow()));
+    on!(on_show_ocr, |c| c.borrow().open_ocr());
+    on!(on_ocr_ok, |c| c.borrow_mut().ocr_ok());
     on!(on_thumb_drag, |c, y| c.borrow_mut().thumb_drag(y));
     on!(on_thumb_drop, |c| c.borrow_mut().thumb_drop());
     on!(on_sheet_moved, |c, to| {
@@ -2462,6 +2480,80 @@ mod tests {
             .collect();
         assert_eq!(order, ["Page 4", "Page 5", "Page 1", "Page 2", "Page 3"]);
         assert!(w.get_show_contact_sheet(), "the sheet stays open");
+    }
+
+    #[test]
+    fn ocr_adds_a_text_layer_to_scanned_pages_and_undoes() {
+        if pumapdf_core::ocr::languages().is_err() {
+            eprintln!("no OCR engine here; skipped");
+            return;
+        }
+        let (w, c) = window();
+        let dir = tempfile::tempdir().unwrap();
+        // Page 1 a scan of "Page 1", page 2 real text.
+        let picture = numbered_pdf(1).render_dpi(0, 300.0).unwrap();
+        let mut scan = Document::new_empty().unwrap();
+        scan.insert_image_page(0, &image::DynamicImage::ImageRgba8(picture), (612.0, 792.0))
+            .unwrap();
+        scan.insert_document(1, &numbered_pdf(1)).unwrap();
+        let path = dir.path().join("scan.pdf");
+        scan.save(&path).unwrap();
+        open_path(&c, path);
+        w.invoke_show_ocr();
+        assert!(w.get_show_ocr_dialog());
+        assert_eq!(w.get_ocr_scope(), 1, "no selection: the whole document");
+        assert!(w.get_ocr_languages().row_count() > 0);
+        let first = w
+            .get_ocr_languages()
+            .row_data(w.get_ocr_language() as usize)
+            .unwrap();
+        assert!(first.starts_with("English"), "{first}");
+        w.invoke_ocr_ok();
+        assert!(!w.get_show_ocr_dialog());
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            assert!(std::time::Instant::now() < deadline, "OCR did not finish");
+            let msg = c.borrow().tasks_rx.try_recv();
+            match msg {
+                Ok(TaskMsg::Ocred {
+                    pages,
+                    skipped,
+                    words,
+                    error,
+                }) => {
+                    assert_eq!(error, None);
+                    assert_eq!(pages, [0]);
+                    assert_eq!(skipped, 1, "the text page is skipped");
+                    assert!(words >= 2);
+                    c.borrow_mut().ocr_done(pages, skipped, words, error);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert!(w.get_dirty());
+        let text = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .page_text(0)
+            .unwrap();
+        assert!(text.contains("Page"), "{text:?}");
+        w.invoke_undo();
+        let text = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .page_text(0)
+            .unwrap();
+        assert!(text.trim().is_empty(), "undone: {text:?}");
     }
 
     #[test]
