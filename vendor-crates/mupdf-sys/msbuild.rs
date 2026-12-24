@@ -50,11 +50,45 @@ impl Msbuild {
         Ok(())
     }
 
+    /// PumaPDF patch: without the `tesseract` feature, build libmupdf
+    /// without OCR, as the make build does. MuPDF's solution always builds
+    /// Tesseract and Leptonica, and Tesseract does not compile for ARM64
+    /// with the Windows 11 SDK (`_CountOneBits64` in winnt.h).
+    fn disable_ocr(&self, build_dir: &str) -> Result<()> {
+        let file_path = Path::new(build_dir).join("platform/win32/libmupdf.vcxproj");
+        let content = fs::read_to_string(&file_path)
+            .map_err(|e| format!("Failed to read libmupdf.vcxproj: {e}"))?;
+
+        // Without HAVE_TESSERACT and HAVE_LEPTONICA, config.h defines
+        // OCR_DISABLED and the OCR code compiles to stubs.
+        let mut patched = content
+            .replace("HAVE_TESSERACT;", "")
+            .replace("HAVE_LEPTONICA;", "");
+
+        // Drop the project reference so msbuild does not build Tesseract.
+        let start = patched
+            .find(r#"<ProjectReference Include="libtesseract.vcxproj">"#)
+            .ok_or("libmupdf.vcxproj has no libtesseract reference")?;
+        let end = patched[start..]
+            .find("</ProjectReference>")
+            .map(|i| start + i + "</ProjectReference>".len())
+            .ok_or("unterminated libtesseract reference in libmupdf.vcxproj")?;
+        patched.replace_range(start..end, "");
+
+        fs::write(&file_path, patched)
+            .map_err(|e| format!("Failed to write patched libmupdf.vcxproj: {e}"))?;
+
+        Ok(())
+    }
+
     pub fn build(mut self, target: &Target, build_dir: &str) -> Result<()> {
         self.cl.push("/MP".to_owned());
 
         self.patch_nan(build_dir)?;
         self.remove_libresources_fonts(build_dir)?;
+        if !cfg!(feature = "tesseract") {
+            self.disable_ocr(build_dir)?;
+        }
 
         let configuration = if target.debug_profile() {
             "Debug"

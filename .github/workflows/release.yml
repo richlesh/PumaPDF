@@ -111,12 +111,16 @@ jobs:
             target: x86_64-unknown-linux-gnu
             linux_pkg: true
             cross: false
-          # ---- Linux ARM64 (cross-compiled) ----
+          # ---- Linux ARM64 (native ARM runner) ----
+          # Built natively rather than with `cross`: the default cross image
+          # is Ubuntu 16.04, whose libclang 3.8 is too old for mupdf-sys's
+          # bindgen. The ARM runner gives the same 22.04 glibc floor and
+          # packages as the x86-64 build.
           - name: linux-aarch64
-            os: ubuntu-22.04
+            os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             linux_pkg: true
-            cross: true
+            cross: false
           # ---- macOS ARM64 ----
           # (macOS x86-64 is intentionally not built: Intel macOS runners are
           # scarce/slow to schedule. Apple Silicon builds cover current Macs;
@@ -207,17 +211,18 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: \
             -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-      # Native Linux build deps (x86_64 host build). build-essential (make, gcc)
+      # Native Linux build deps (x86-64 and ARM64). build-essential (make, gcc)
       # and libclang-dev are for mupdf-sys (MuPDF + bindgen).
       - name: Install Linux build deps (native)
-        if: matrix.os == 'ubuntu-22.04' && matrix.cross == false
+        if: startsWith(matrix.os, 'ubuntu-') && matrix.cross == false
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libclang-dev libfontconfig-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libxkbcommon-dev
 
-      # For aarch64 Linux we use `cross`, which builds inside a container with
+      # `cross` is kept for any target marked `cross: true` (none at the moment;
+      # see Cross.toml). It builds inside a container with
       # the correct cross sysroot. The target-arch GUI system libraries
       # (fontconfig, X11, xkbcommon, GL) are installed into that container by
       # the pre-build hook in Cross.toml, which also installs make and libclang

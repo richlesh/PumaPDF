@@ -11,3 +11,8 @@ Drop this directory and the `[patch.crates-io]` entry once upstream carries both
    found by pkg-config, which nothing links at the end), and when cross compiling
    passes `AR` (from cc-rs) and `LD` (compiler name with `gcc` -> `ld`) so font
    objects (`ld -r -b binary`) are built for the target, not the host.
+4. `msbuild.rs`: without the `tesseract` feature, removes `HAVE_TESSERACT` and
+   `HAVE_LEPTONICA` from `platform/win32/libmupdf.vcxproj` and drops its
+   `libtesseract` project reference, so the Windows build has no OCR, like the
+   make build. Tesseract fails to compile for ARM64 with the Windows 11 SDK
+   (`_CountOneBits64` not found in `winnt.h`).
