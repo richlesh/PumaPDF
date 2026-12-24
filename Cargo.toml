@@ -37,7 +37,8 @@ strip = true
 
 # mupdf-sys 0.8.0 with build-script patches (see vendor-crates/mupdf-sys/PATCHES.md):
 # builds in a space-free dir when OUT_DIR contains whitespace, builds MuPDF
-# for Windows ARM64, and builds it without OCR (Tesseract) on Windows.
+# for Windows ARM64 with the v143 toolset, and builds it without OCR
+# (Tesseract) on Windows.
 # (`/vendor/` is git-ignored, hence vendor-crates.)
 [patch.crates-io]
 mupdf-sys = { path = "vendor-crates/mupdf-sys" }

@@ -14,5 +14,11 @@ Drop this directory and the `[patch.crates-io]` entry once upstream carries both
 4. `msbuild.rs`: without the `tesseract` feature, removes `HAVE_TESSERACT` and
    `HAVE_LEPTONICA` from `platform/win32/libmupdf.vcxproj` and drops its
    `libtesseract` project reference, so the Windows build has no OCR, like the
-   make build. Tesseract fails to compile for ARM64 with the Windows 11 SDK
-   (`_CountOneBits64` not found in `winnt.h`).
+   make build (and builds faster).
+5. `msbuild.rs`: chooses the `PlatformToolset` from the newest installed MSVC
+   compiler (14.2x v142, 14.3x/14.4x v143, 14.5x v145), falling back to the VS
+   version and then v143. Upstream uses v143 only for a detected VS 2022 and v142
+   otherwise, so on VS 2026 runners it built with v142, which cannot build ARM64
+   against the Windows 11 SDK 10.0.26100 (`_CountOneBits64` in `winnt.h`,
+   actions/runner-images#11684). `MUPDF_MSVC_PLATFORM_TOOLSET` still overrides,
+   and the chosen toolset is printed as a build warning.

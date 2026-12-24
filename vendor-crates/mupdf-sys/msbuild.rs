@@ -51,9 +51,8 @@ impl Msbuild {
     }
 
     /// PumaPDF patch: without the `tesseract` feature, build libmupdf
-    /// without OCR, as the make build does. MuPDF's solution always builds
-    /// Tesseract and Leptonica, and Tesseract does not compile for ARM64
-    /// with the Windows 11 SDK (`_CountOneBits64` in winnt.h).
+    /// without OCR, as the make build does. MuPDF's solution otherwise
+    /// always builds Tesseract and Leptonica, which nothing here uses.
     fn disable_ocr(&self, build_dir: &str) -> Result<()> {
         let file_path = Path::new(build_dir).join("platform/win32/libmupdf.vcxproj");
         let content = fs::read_to_string(&file_path)
@@ -108,13 +107,23 @@ impl Msbuild {
             ))?,
         };
 
-        let platform_toolset = env::var("MUPDF_MSVC_PLATFORM_TOOLSET").unwrap_or_else(|_| {
-            match find_vs_version() {
-                Ok(VsVers::Vs17) => "v143",
-                _ => "v142",
-            }
-            .to_owned()
-        });
+        // PumaPDF patch: use the toolset of the compiler that is installed.
+        // Upstream picks v143 only for a detected VS 2022 and v142 for
+        // everything else, so VS 2026 gets v142, whose ARM64 compiler cannot
+        // build against the Windows 11 SDK 10.0.26100: winnt.h calls
+        // `_CountOneBits64`, which it lacks (actions/runner-images#11684).
+        let platform_toolset = env::var("MUPDF_MSVC_PLATFORM_TOOLSET")
+            .ok()
+            .or_else(|| installed_toolset(&target.arch))
+            .unwrap_or_else(|| {
+                match find_vs_version() {
+                    Ok(VsVers::Vs16) => "v142",
+                    Ok(VsVers::Vs18) => "v145",
+                    _ => "v143",
+                }
+                .to_owned()
+            });
+        println!("cargo:warning=mupdf-sys: building MuPDF with PlatformToolset {platform_toolset}");
 
         let Some(mut msbuild) = windows_registry::find(&target.arch, "msbuild.exe") else {
             Err("Could not find msbuild.exe. Do you have it installed?")?
@@ -158,3 +167,27 @@ impl Msbuild {
         Ok(())
     }
 }
+
+/// The MSBuild platform toolset of the newest MSVC compiler for `arch`, read
+/// from its install path (`...\VC\Tools\MSVC\14.44.35207\bin\...`).
+fn installed_toolset(arch: &str) -> Option<String> {
+    let cl = windows_registry::find_tool(arch, "cl.exe")?;
+    let path = cl.path().to_string_lossy().replace('/', "\\");
+    let version = path.split("\\MSVC\\").nth(1)?.split('\\').next()?;
+    toolset_for_msvc(version).map(str::to_owned)
+}
+
+/// MSVC 14.2x is v142 (VS 2019), 14.3x and 14.4x are v143 (VS 2022), and
+/// 14.5x is v145 (VS 2026).
+fn toolset_for_msvc(version: &str) -> Option<&'static str> {
+    let mut parts = version.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next()?.parse().ok()?;
+    match (major, minor) {
+        (14, 20..=29) => Some("v142"),
+        (14, 30..=49) => Some("v143"),
+        (14, 50..) => Some("v145"),
+        _ => None,
+    }
+}
+
