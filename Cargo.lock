@@ -4285,7 +4285,7 @@ dependencies = [
 
 [[package]]
 name = "pumapdf-ai"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4296,7 +4296,7 @@ dependencies = [
 
 [[package]]
 name = "pumapdf-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4309,7 +4309,7 @@ dependencies = [
 
 [[package]]
 name = "pumapdf-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "image",
  "pdfium-render",
@@ -4320,7 +4320,7 @@ dependencies = [
 
 [[package]]
 name = "pumapdf-gui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4343,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "pumapdf-redact"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "image",
  "mupdf",

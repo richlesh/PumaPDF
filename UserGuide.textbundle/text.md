@@ -6,9 +6,9 @@
 
 # PumaPDF User Guide
 
-**Version 1.0.0**
+**Version 1.1.0**
 
-PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails, select, copy and find text, fill in forms, add text and signatures, redact information so it cannot be recovered, print, export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown, and split, extract and remove pages. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
+PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails and a contact sheet; select, copy and find text; fill in forms; add, move and edit text and signatures; redact information so it cannot be recovered; print; export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown; and build documents by inserting PDFs and images, reordering, rotating, splitting, extracting and removing pages. Every edit can be undone. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
 ---
 
@@ -48,17 +48,20 @@ pumapdf-gui ~/Documents/report.pdf
 
 ### The Toolbar
 
+Every button shows a tooltip with its name and shortcut. Push buttons flash in the highlight color when pressed; mode buttons stay highlighted while they are on.
+
 | Control | What it does |
 |---------|--------------|
-| **Open…** | Opens one or more PDFs, each in its own window (the current window is used when it is empty). |
-| **Save** | Saves the open document. It is active only when there are unsaved changes. |
-| **◀** and **▶** | Go to the previous and next page. |
-| **Page N of M** | The current page, which is the page at the top part of the view. |
-| **−**, **+** and the percentage | Zoom out and in. 100% shows a page at its printed size on a 96 DPI screen. |
-| **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming with **−** or **+** turns it off. |
+| **Open** (folder) | Opens one or more PDFs, each in its own window (the current window is used when it is empty). |
+| **Save** (floppy disk) | Saves the open document. It is active only when there are unsaved changes. |
+| **Previous** and **Next** (chevrons) | Go to the previous and next page. |
+| **Page N of M** | The current page, which is the page at the top part of the view. Double-click it to type a page number to go to (also **View > Go to Page…**, **Ctrl/Cmd+Shift+N**). |
+| **Zoom Out**, **Zoom In** (magnifiers) and the percentage | Zoom out and in. 100% shows a page at its printed size on a 96 DPI screen. |
+| **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming out or in turns it off. |
+| **Actual Size** (magnifier with a 1) | Zooms to 100%. It is highlighted only while the view is at 100%. |
 | **Rotate Left** and **Rotate Right** (circular arrows) | Turn the pages selected in the thumbnails a quarter turn counter-clockwise or clockwise; press again to keep turning. They are available when at least one page is selected. Each turn can be undone. |
-| **Select**, **Text**, **Sign**, **Redact** | Choose what a drag or click on a page does: select text, add text, place a signature, or mark an area for redaction. See [Page Tools](#page-tools). |
-| **Print…** | Prints the document. See [Printing](#printing). |
+| The seven mode buttons | Choose what a drag or click on a page does: **Select Object** (arrow), **Select Text** (dotted rectangle), **Select Text Along Lines** (AB and an I-beam), **Add Text** (ABC), **Sign**, **Redact Area** (gray box) and **Redact Text Lines** (black bars). See [Page Tools](#page-tools). |
+| **Print** (printer) | Prints the document. See [Printing](#printing). |
 
 Export Pages as Images, Split and Remove Pages are in the **File** and **Pages** menus.
 
@@ -104,7 +107,7 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
 | **Pages** | Import After Page N… or Import at End… (**Ctrl/Cmd+I**), Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
 | **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
-| **View** | Contact Sheet (**Ctrl/Cmd+Shift+C**), Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
+| **View** | Contact Sheet (**Ctrl/Cmd+Shift+C**), Go to Page… (**Ctrl/Cmd+Shift+N**), Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
 
@@ -192,13 +195,27 @@ On macOS and Linux this needs CUPS (`lp` and `lpstat`), and any error from `lp` 
 
 ### Page Tools
 
-The **Select**, **Text**, **Sign** and **Redact** buttons (and the **Tools** menu) choose what happens when you drag or click on a page. The selected tool stays on until you choose another.
+The seven mode buttons (and the **Tools** menu, **Ctrl/Cmd+1** to **7** in toolbar order) choose what happens when you drag or click on a page. One mode is on at a time and stays on until you choose another; switching clears the selection of the previous mode. Redaction marks stay until you clear or apply them.
+
+| Mode | A click or drag on the page |
+|------|-----------------------------|
+| **Select Object** | Selects and moves added text and signatures (see [Moving and Editing Added Text and Signatures](#moving-and-editing-added-text-and-signatures)) |
+| **Select Text** | Selects the text inside a rectangle |
+| **Select Text Along Lines** | Selects text line by line, like a text editor |
+| **Add Text** | Adds text where you click |
+| **Sign** | Places a signature |
+| **Redact Area** | Marks rectangles for redaction |
+| **Redact Text Lines** | Marks the text you drag over for redaction, line by line |
+
+### Undo and Redo
+
+**Edit > Undo** (**Ctrl/Cmd+Z**) and **Redo** (**Ctrl/Cmd+Shift+Z**) step through the last 20 changes to the document: added, moved, edited, pasted or deleted text and signatures, filled forms, inserted, moved, rotated and removed pages, and redaction marks. Undoing back to the saved state clears the "Edited" mark. Each window has its own history.
 
 ### Selecting and Copying Text
 
-With **Select**, drag a box over the text you want. The characters inside the box are highlighted, and the status bar shows how many are selected. Choose **Edit > Copy** (**Cmd+C** or **Ctrl+C**) to copy them. Text is copied in reading order, top to bottom and left to right. Click on the page to clear the selection.
+With **Select Text**, drag a box over the text you want. With **Select Text Along Lines**, press on a character and drag: the text from there to the pointer is highlighted as you drag, following the lines. The status bar shows how many characters are selected. Choose **Edit > Copy** (**Cmd+C** or **Ctrl+C**) to copy them. Text is copied in reading order, top to bottom and left to right. Click on the page to clear the selection.
 
-The selected box is also what the AI tools work on (see [AI Tools](#ai-tools)).
+The selection is also what the AI tools and **Mark Selection for Redaction** (**Alt/Option+Backspace**) work on (see [AI Tools](#ai-tools)).
 
 ### Finding Text
 
@@ -206,7 +223,18 @@ Choose **Edit > Find…** (**Cmd+F** or **Ctrl+F**), type the text and press **R
 
 ### Adding Text
 
-Choose **Text**, then click where the text should start. Type the text (press **Return** for a new line), pick the font, size in points and color as six hex digits (`000000` is black), and click **Add**. The text becomes part of the page when you save.
+Choose **Add Text**, then click where the text should start. Type the text (press **Return** for a new line), pick the font, size in points and color as six hex digits (`000000` is black), and click **Add**. The text becomes part of the page when you save.
+
+### Moving and Editing Added Text and Signatures
+
+Choose **Select Object** and click text or a signature you added; a box in the highlight color shows the selection.
+
+- **Drag** it to move it on its page. Objects cannot be dragged to another page; use **Cut** and **Paste** for that.
+- **Double-click** added text to change its text, font, size or color.
+- **Cut** (**Ctrl/Cmd+X**), **Backspace** or **Delete** removes it. **Copy** (**Ctrl/Cmd+C**) copies it.
+- **Paste** (**Ctrl/Cmd+V**) puts it on the current page at the same position; a copy pasted over an existing object steps down and right. You can paste into another window.
+
+Only text and signatures added with PumaPDF 1.1 or later can be selected; the original content of a PDF cannot be moved.
 
 ### Signatures
 
@@ -283,7 +311,7 @@ When you open a PDF that needs a password, PumaPDF asks for it. While the docume
 
 ### Saving and Unsaved Changes
 
-**Save** writes the whole document to a new file next to the original and then replaces it, so a failed save leaves the original file unchanged. If you open another file, close the document or quit with unsaved changes, PumaPDF asks whether to **Save**, **Don't Save** or **Cancel**.
+**Save** writes the whole document to a new file next to the original and then replaces it, so a failed save leaves the original file unchanged. If you close a window or quit (including **Cmd+Q** on macOS) with unsaved changes, PumaPDF asks whether to **Save**, **Don't Save** or **Cancel**, for each window with changes. With redaction marks, saving first asks to apply them (see [Redacting](#redacting)).
 
 ### Settings
 
@@ -293,6 +321,7 @@ Open **Settings…** from the **PumaPDF** menu on macOS or the **File** menu on 
 |---------|---------|
 | **Theme** | Light or Dark. The change shows at once; **Cancel** undoes it. |
 | **Font Size** | System, Small, Medium or Large, for the text of the window and dialogs |
+| **Highlight** | The color of selections and active buttons, one for each theme. Leave it blank to use the system's selection color; the swatch opens a palette. |
 | **AI service** | The optional AI service; see [AI Tools](#ai-tools) |
 
 ### AI Setup Check (command line)
