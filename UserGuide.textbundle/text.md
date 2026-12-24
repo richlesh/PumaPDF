@@ -263,7 +263,7 @@ AI features are optional and off until you set up a service in **Settings**:
 | Setting | What to enter |
 |---------|---------------|
 | **Service** | **OpenAI-compatible** for OpenAI, Ollama, LM Studio and similar services, or **Anthropic** |
-| **Endpoint** | Leave empty for OpenAI or Anthropic. For Ollama on this computer use `http://localhost:11434/v1`. |
+| **Endpoint** | Leave empty for OpenAI. Choosing **Anthropic** fills in `https://api.anthropic.com/v1`. For Ollama on this computer use `http://localhost:11434/v1`. An address you typed is never replaced when you change the service. |
 | **API key** | Your key. Leave empty to use the `PUMAPDF_AI_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable, or for a local service that needs none. |
 | **Model** | Leave empty for the default, or choose a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama). Once the endpoint and key are entered, the field becomes a menu of the models the service lists; **Refresh** asks again. If the service has no model list, type the model name. |
 

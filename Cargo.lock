@@ -1971,8 +1971,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit"
-version = "2.8.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.8.0#2eeeb52886598a86749db9e99de9739bed3d6ad9"
+version = "2.9.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.9.0#33de471d01fa4edb8385bf23668a96152aa7c518"
 dependencies = [
  "dirs",
  "hmac",
@@ -1991,8 +1991,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit-build"
-version = "2.8.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.8.0#2eeeb52886598a86749db9e99de9739bed3d6ad9"
+version = "2.9.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.9.0#33de471d01fa4edb8385bf23668a96152aa7c518"
 dependencies = [
  "embed-resource",
  "slint-build",

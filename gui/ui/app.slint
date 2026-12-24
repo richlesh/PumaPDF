@@ -489,6 +489,8 @@ export component MainWindow inherits Window {
     in property <string> ai-status;
     in property <bool> ai-status-is-error;
     callback ai-lookup();
+    // The Service dropdown changed (0 OpenAI-compatible, 1 Anthropic).
+    callback ai-service-changed(int);
     callback range-ok();
     callback split-ok();
     callback unsaved-save();
@@ -1156,8 +1158,9 @@ export component MainWindow inherits Window {
                 horizontal-stretch: 1;
                 model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic"];
                 current-index <=> root.ai-provider;
-                // A blank endpoint means this service's own address.
-                selected(v) => { root.ai-lookup(); }
+                // Anthropic fills in its address; a blank endpoint means the
+                // service's own.
+                selected(v) => { root.ai-service-changed(self.current-index); }
             }
         }
         AiEndpointRows {
@@ -1169,7 +1172,7 @@ export component MainWindow inherits Window {
             loading: root.ai-loading;
             status: root.ai-status;
             status-is-error: root.ai-status-is-error;
-            endpoint-placeholder: root.ai-provider == 1 ? "default: https://api.anthropic.com" : "default: https://api.openai.com/v1";
+            endpoint-placeholder: root.ai-provider == 1 ? "default: https://api.anthropic.com/v1" : "default: https://api.openai.com/v1";
             key-placeholder: "empty: from the environment (none for Ollama)";
             model-placeholder: "default for the service";
             lookup-when-empty: true;

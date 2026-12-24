@@ -1318,6 +1318,17 @@ impl Ctl {
         });
     }
 
+    /// The Service dropdown changed: picking Anthropic fills in its address
+    /// (an address the user typed stays).
+    pub(super) fn fill_in_service_endpoint(&self, index: i32) {
+        let w = self.window();
+        let endpoint = kit::ai::endpoint_for_service(
+            &w.get_ai_base_url(),
+            provider_at(index) == Provider::Anthropic,
+        );
+        w.set_ai_base_url(endpoint.into());
+    }
+
     pub(super) fn read_ai_settings(&mut self) {
         let w = self.window();
         let ai = &mut self.settings.ai;

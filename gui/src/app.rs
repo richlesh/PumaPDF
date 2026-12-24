@@ -1840,6 +1840,11 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
     on!(on_print_ok, |c| c.borrow_mut().print_ok());
     on!(on_ai_region, |c, what| c.borrow().ai_region(what));
     on!(on_ai_lookup, |c| c.borrow().start_ai_lookup());
+    on!(on_ai_service_changed, |c, index| {
+        let ctl = c.borrow();
+        ctl.fill_in_service_endpoint(index);
+        ctl.start_ai_lookup();
+    });
     on!(on_result_copy, |c| {
         let ctl = c.borrow();
         let text = ctl.window().get_result_text().to_string();
@@ -2975,6 +2980,31 @@ mod tests {
             tools::lookup_target(&openai).map(|t| t.0).as_deref(),
             Some("https://api.openai.com/v1")
         );
+    }
+
+    #[test]
+    fn picking_anthropic_fills_in_its_endpoint_and_keeps_a_typed_one() {
+        let (w, c) = window();
+        open_settings(&c.borrow());
+        // Nothing typed: Anthropic's address goes in, and back out again.
+        w.set_ai_provider(1);
+        w.invoke_ai_service_changed(1);
+        assert_eq!(w.get_ai_base_url(), "https://api.anthropic.com/v1");
+        w.set_ai_provider(0);
+        w.invoke_ai_service_changed(0);
+        assert_eq!(w.get_ai_base_url(), "");
+        // An address the user typed is never overwritten.
+        w.set_ai_base_url("http://localhost:11434/v1".into());
+        w.set_ai_provider(1);
+        w.invoke_ai_service_changed(1);
+        assert_eq!(w.get_ai_base_url(), "http://localhost:11434/v1");
+        // What is shown is what is saved.
+        w.set_ai_base_url("".into());
+        w.invoke_ai_service_changed(1);
+        c.borrow_mut().read_ai_settings();
+        let ai = c.borrow().settings.ai.clone();
+        assert_eq!(ai.provider, pumapdf_ai::Provider::Anthropic);
+        assert_eq!(ai.base_url, "https://api.anthropic.com/v1");
     }
 
     #[test]
