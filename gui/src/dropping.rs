@@ -28,6 +28,8 @@ pub(super) struct DropState {
     pub dropped: Vec<PathBuf>,
     /// Where they would go: before this page (`page_count()` is the end).
     pub at: Option<usize>,
+    /// Where dragged thumbnails would go, while reordering.
+    pub reorder_at: Option<usize>,
 }
 
 /// Space above the first thumbnail and between thumbnails (app.slint).
@@ -113,6 +115,84 @@ impl Ctl {
         };
         self.drops.at = at;
         self.show_drop_line(at);
+    }
+
+    /// A thumbnail is dragged; the pointer is at `y` (window coordinates).
+    pub(super) fn thumb_drag(&mut self, y: f32) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let w = self.window();
+        let at = self.drop_index(y - w.get_thumbs_panel_y());
+        self.drops.reorder_at = Some(at);
+        self.show_drop_line(Some(at));
+    }
+
+    /// The dragged thumbnails were let go: move the selected pages to the gap.
+    pub(super) fn thumb_drop(&mut self) {
+        self.show_drop_line(None);
+        let Some(at) = self.drops.reorder_at.take() else {
+            return;
+        };
+        let pages: Vec<usize> = self.selection.iter().copied().collect();
+        self.move_pages(&pages, at);
+    }
+
+    /// Move `pages` together into the gap before page `at`, as one undo step.
+    pub(super) fn move_pages(&mut self, pages: &[usize], at: usize) {
+        let Some(doc) = self.doc.clone() else { return };
+        let count = self.page_count();
+        let order = pumapdf_redact::pages::moved_order(count, pages, at);
+        if order.iter().enumerate().all(|(i, &p)| i == p) {
+            return; // dropped where they were
+        }
+        let result = doc
+            .lock()
+            .unwrap()
+            .to_bytes()
+            .map_err(|e| e.to_string())
+            .and_then(|b| pumapdf_redact::pages::reorder(&b, &order).map_err(|e| e.to_string()))
+            .and_then(|b| Document::from_bytes(b, None).map_err(|e| e.to_string()));
+        let moved = match result {
+            Ok(d) => d,
+            Err(e) => return self.show_message("Could not move the pages", &e),
+        };
+        *doc.lock().unwrap() = moved;
+        // Old page index -> new one, for the marks and the selection.
+        let mut new_of = vec![0; count];
+        for (new, &old) in order.iter().enumerate() {
+            new_of[old] = new;
+        }
+        for (p, _) in self.tools.redact_marks.iter_mut() {
+            if let Some(&n) = new_of.get(*p) {
+                *p = n;
+            }
+        }
+        self.selection = pages
+            .iter()
+            .filter_map(|&p| new_of.get(p).copied())
+            .collect();
+        self.dirty = true;
+        self.tools.object = None;
+        self.tools.region = None;
+        self.tools.selection_rects.clear();
+        self.tools.selection_text.clear();
+        self.tools.chars.clear();
+        self.tools.hits.clear();
+        self.snapshot();
+        self.reload_pages();
+        self.selection_changed();
+        self.sync_tool_flags();
+        self.rebuild_marks();
+        self.update_title();
+        if let Some(&first) = self.selection.first() {
+            self.go_to_page(first);
+        }
+        let n = pages.len();
+        self.set_status(&format!(
+            "Moved {n} page{}. Save to keep the new order.",
+            if n == 1 { "" } else { "s" }
+        ));
     }
 
     /// The gap (page index to insert before) nearest to `y`, measured from

@@ -168,8 +168,11 @@ export component MainWindow inherits Window {
     in-out property <Tool> tool: Tool.select;
     in property <[Mark]> marks;
     in property <bool> has-selection;
-    // Pages selected in the thumbnails.
+    // Pages selected in the thumbnails, and the last of them (one-based).
     in property <int> selected-pages;
+    in property <int> last-selected-page;
+    // Pick PDFs and images to insert after the selection (or at the end).
+    callback import-pages();
     // Turn the selected pages a quarter turn: 1 clockwise, -1 counter-clockwise.
     callback rotate-pages(int);
     // Something was cut or copied in Select Object mode (in any window).
@@ -227,6 +230,10 @@ export component MainWindow inherits Window {
     out property <length> thumbs-panel-width: thumbs-panel.width;
     out property <length> thumbs-panel-height: thumbs-panel.height;
     in property <length> drop-line-y: -1px;
+    // Reordering: a thumbnail is being dragged; where the pointer is (window y).
+    in-out property <bool> thumb-dragging;
+    callback thumb-drag(length);
+    callback thumb-drop();
     // A file is being dragged over the window.
     in property <bool> drag-hover;
     // Show Settings with the saved values (macOS: the app menu's item).
@@ -413,6 +420,9 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "Pages";
+            // After the last selected page, or at the end with no selection.
+            MenuItem { title: root.selected-pages > 0 ? "Import After Page " + root.last-selected-page + "…" : "Import at End…"; enabled: root.doc-loaded; shortcut: @keys(Control + I); activated => { root.import-pages(); } }
+            MenuSeparator {}
             MenuItem { title: "Rotate Left"; enabled: root.doc-loaded && root.selected-pages > 0; shortcut: @keys(Control + L); activated => { root.rotate-pages(-1); } }
             MenuItem { title: "Rotate Right"; enabled: root.doc-loaded && root.selected-pages > 0; shortcut: @keys(Control + R); activated => { root.rotate-pages(1); } }
             MenuSeparator {}
@@ -639,10 +649,33 @@ export component MainWindow inherits Window {
                                     accessible-role: button;
                                     accessible-label: "Page " + (i + 1);
                                     accessible-action-default => { root.thumb-clicked(i, false, false); }
+                                    // A plain press on a selected page keeps the selection, so
+                                    // several pages can be dragged; a click without a drag
+                                    // then selects just this page.
+                                    property <bool> defer;
                                     pointer-event(e) => {
                                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                            root.thumb-clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                            root.thumb-dragging = false;
+                                            self.defer = t.selected && !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift);
+                                            if !self.defer {
+                                                root.thumb-clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                            }
                                             keys.focus();
+                                        }
+                                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                            if root.thumb-dragging {
+                                                root.thumb-dragging = false;
+                                                root.thumb-drop();
+                                            } else if self.defer {
+                                                root.thumb-clicked(i, false, false);
+                                            }
+                                            self.defer = false;
+                                        }
+                                    }
+                                    moved => {
+                                        if self.pressed && (root.thumb-dragging || abs(self.mouse-y - self.pressed-y) > 6px) {
+                                            root.thumb-dragging = true;
+                                            root.thumb-drag(self.absolute-position.y + self.mouse-y);
                                         }
                                     }
                                 }

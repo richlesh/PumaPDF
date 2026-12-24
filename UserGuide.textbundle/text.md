@@ -69,6 +69,7 @@ The column on the left shows a thumbnail of every page. The current page has a l
 - **Click** a thumbnail to go to that page and select it.
 - **Cmd-click** (macOS) or **Ctrl-click** (Windows and Linux) adds a page to the selection or removes it.
 - **Shift-click** selects every page from the last clicked page to this one.
+- **Drag** a thumbnail up or down to move the selected pages: a line shows where they go. Dragging a page that is not selected moves just that page. Each move can be undone; bookmarks, links and form fields stay with their pages.
 
 The page tools start with the selected pages filled in.
 
@@ -99,7 +100,7 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | **PumaPDF** (macOS) | About PumaPDF, Settings… (**Cmd+,**), Quit |
 | **File** | New (**Ctrl/Cmd+N**), New Window (**Ctrl/Cmd+Alt/Option+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as Images… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
 | **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
-| **Pages** | Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
+| **Pages** | Import After Page N… or Import at End… (**Ctrl/Cmd+I**), Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
 | **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
 | **View** | Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
@@ -153,6 +154,8 @@ Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where
 ### Adding Pages and Building a New PDF
 
 Drag PDFs or images from the desktop onto the page thumbnails. A line between the thumbnails shows where they go; drop and the pages are inserted there, in the order of the files, and selected. Images (PNG, JPEG, TIFF, JPEG 2000, and HEIC on macOS) each become a page: at their own size when the file gives a resolution, otherwise fitted to a Letter page. Each drop can be undone. On Linux the line cannot follow the pointer, so the files go after the selected pages, or at the end.
+
+**Pages > Import After Page N…** (**Ctrl/Cmd+I**) does the same from a file chooser: pick one or more PDFs and images, and they go in after the last selected page, or at the end when no page is selected (the menu item then reads **Import at End…**).
 
 **File > New** (**Ctrl/Cmd+N**) starts an empty document, in a new window when the current one shows a document. Drop files on its thumbnail column to add pages, then save. Dropping files on an empty window opens a single PDF, or starts a new document with the files.
 

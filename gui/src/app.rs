@@ -687,8 +687,14 @@ impl Ctl {
 
     /// Tell the window how many pages are selected (for Rotate).
     fn selection_changed(&self) {
-        self.window()
-            .set_selected_pages(self.selection.len() as i32);
+        let w = self.window();
+        w.set_selected_pages(self.selection.len() as i32);
+        w.set_last_selected_page(self.selection.last().map_or(0, |p| p + 1) as i32);
+    }
+
+    /// Where Import puts pages: after the last selected page, else the end.
+    fn import_position(&self) -> usize {
+        self.selection.last().map_or(self.page_count(), |&p| p + 1)
     }
 
     /// Turn the selected pages a quarter turn clockwise (`turns` 1) or
@@ -848,6 +854,50 @@ impl Ctl {
             }
         }
     }
+}
+
+/// Pages > Import: choose PDFs and images, inserted in the order chosen
+/// after the selected pages (or at the end) as one undo step.
+fn import_with_dialog(c: &Shared) {
+    let (start, at, title) = {
+        let ctl = c.borrow();
+        if ctl.doc.is_none() {
+            return;
+        }
+        let at = ctl.import_position();
+        let title = if ctl.selection.is_empty() {
+            "Import at the end".to_string()
+        } else {
+            format!("Import after page {at}")
+        };
+        (ctl.start_dir(), at, title)
+    };
+    let mut images: Vec<&str> = pumapdf_redact::images::EXTENSIONS.to_vec();
+    if !cfg!(target_os = "macos") {
+        images.retain(|e| *e != "heic" && *e != "heif");
+    }
+    let mut all = vec!["pdf", "PDF"];
+    all.extend(images.iter().copied());
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter("PDF and images", &all)
+        .add_filter("PDF", &["pdf", "PDF"])
+        .add_filter("Images", &images);
+    if let Some(dir) = start {
+        dialog = dialog.set_directory(dir);
+    }
+    let c = c.clone();
+    let _ = slint::spawn_local(async move {
+        let Some(files) = dialog.pick_files().await else {
+            return;
+        };
+        let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        let mut ctl = c.borrow_mut();
+        if let Some(first) = paths.first() {
+            ctl.remember_dir(first);
+        }
+        ctl.insert_files(at, &paths);
+    });
 }
 
 fn pdf_dialog(start: Option<PathBuf>) -> rfd::AsyncFileDialog {
@@ -1449,6 +1499,9 @@ fn wire(w: &MainWindow, c: &Shared) {
         }
     });
     on!(on_open_settings, |c| open_settings(&c.borrow()));
+    on!(on_thumb_drag, |c, y| c.borrow_mut().thumb_drag(y));
+    on!(on_thumb_drop, |c| c.borrow_mut().thumb_drop());
+    on!(on_import_pages, |c| import_with_dialog(c));
     on!(on_rotate_pages, |c, turns| c
         .borrow_mut()
         .rotate_selected(turns));
@@ -2304,6 +2357,70 @@ mod tests {
         // One undo removes the image page again.
         w.invoke_undo();
         assert_eq!(w.get_page_count(), 3);
+    }
+
+    #[test]
+    fn import_goes_after_the_last_selected_page_or_at_the_end() {
+        let (w, c, dir, _) = with_doc(4);
+        assert_eq!(c.borrow().import_position(), 4);
+        assert_eq!(w.get_last_selected_page(), 0);
+        w.invoke_thumb_clicked(0, false, false);
+        w.invoke_thumb_clicked(2, true, false);
+        assert_eq!(w.get_last_selected_page(), 3);
+        assert_eq!(c.borrow().import_position(), 3);
+        let extra = dir.path().join("extra.pdf");
+        numbered_pdf(2).save(&extra).unwrap();
+        let at = c.borrow().import_position();
+        c.borrow_mut().insert_files(at, &[extra]);
+        assert_eq!(w.get_page_count(), 6);
+        let doc = c.borrow().doc.clone().unwrap();
+        let d = doc.lock().unwrap();
+        // 1, 2, 3, extra 1, extra 2, 4
+        assert!(d.page_text(3).unwrap().contains("Page 1"));
+        assert!(d.page_text(5).unwrap().contains("Page 4"));
+    }
+
+    #[test]
+    fn dragging_thumbnails_reorders_the_pages() {
+        let (w, c, _dir, _) = with_doc(4);
+        c.borrow_mut()
+            .tools
+            .redact_marks
+            .push((0, pumapdf_core::Rect::new(10.0, 10.0, 50.0, 50.0)));
+        w.invoke_thumb_clicked(0, false, false);
+        w.invoke_thumb_clicked(1, true, false);
+        // Drag below the last thumbnail: to the end.
+        let py = w.get_thumbs_panel_y();
+        let t = w.get_thumbs().row_data(0).unwrap().height + 26.0 + 10.0;
+        w.invoke_thumb_drag(py + 10.0 + 4.0 * t + 5.0);
+        assert!(w.get_drop_line_y() >= 0.0, "the line shows where they go");
+        w.invoke_thumb_drop();
+        assert!(w.get_drop_line_y() < 0.0);
+        let texts = || -> Vec<String> {
+            let doc = c.borrow().doc.clone().unwrap();
+            let d = doc.lock().unwrap();
+            (0..4)
+                .map(|p| d.page_text(p).unwrap().trim().to_string())
+                .collect()
+        };
+        assert_eq!(texts(), ["Page 3", "Page 4", "Page 1", "Page 2"]);
+        assert_eq!(
+            c.borrow().selection,
+            BTreeSet::from([2, 3]),
+            "they stay selected"
+        );
+        assert_eq!(
+            c.borrow().tools.redact_marks[0].0,
+            2,
+            "marks move with their page"
+        );
+        assert!(w.get_dirty());
+        // Dropping where they already are changes nothing.
+        w.invoke_thumb_drag(py + 10.0 + 4.0 * t + 5.0);
+        w.invoke_thumb_drop();
+        assert_eq!(texts(), ["Page 3", "Page 4", "Page 1", "Page 2"]);
+        w.invoke_undo();
+        assert_eq!(texts(), ["Page 1", "Page 2", "Page 3", "Page 4"]);
     }
 
     #[test]

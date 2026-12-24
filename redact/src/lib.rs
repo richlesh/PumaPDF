@@ -18,6 +18,7 @@
 mod apply;
 mod find;
 pub mod images;
+pub mod pages;
 pub mod protect;
 mod sanitize;
 pub mod testing;
