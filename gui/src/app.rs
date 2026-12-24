@@ -1831,9 +1831,16 @@ mod tests {
         assert_eq!(w.get_thumbs().row_count(), 3);
         assert!(w.get_fit_width(), "documents open at Fit Width");
         assert!(shown(&w, "Page 3"), "a thumbnail per page");
-        pump(&c, 3);
-        let ctl = c.borrow();
-        assert!(ctl.page_scale[0].is_some(), "the first page is rendered");
+        // The thumbnails can be done before the page is asked for, so wait
+        // for the page itself rather than for a number of bitmaps.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while c.borrow().page_scale[0].is_none() && std::time::Instant::now() < deadline {
+            pump(&c, 1);
+        }
+        assert!(
+            c.borrow().page_scale[0].is_some(),
+            "the first page is rendered"
+        );
     }
 
     #[test]
