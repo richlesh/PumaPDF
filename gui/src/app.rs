@@ -1370,6 +1370,7 @@ fn wire(w: &MainWindow, c: &Shared) {
             continue_after(c, after());
         }
     });
+    on!(on_open_settings, |c| open_settings(&c.borrow()));
     on!(on_window_command, |c, command| window_command(c, command));
     on!(on_window_chosen, |_c, i| choose_window(i.max(0) as usize));
     on!(on_new_window, |_c| {

@@ -195,6 +195,8 @@ export component MainWindow inherits Window {
 
     callback open-file();
     callback new-window();
+    // Show Settings with the saved values (macOS: the app menu's item).
+    callback open-settings();
     // Window menu: 0 minimize, 1 zoom, 2 next window, 3 previous window.
     callback window-command(int);
     callback window-chosen(int);
@@ -351,7 +353,7 @@ export component MainWindow inherits Window {
             MenuSeparator {}
             MenuItem { title: "Print…"; enabled: root.doc-loaded; shortcut: @keys(Control + P); activated => { root.show-print(); } }
             if !root.is-macos: MenuSeparator {}
-            if !root.is-macos: MenuItem { title: "Settings…"; activated => { root.show-settings = true; } }
+            if !root.is-macos: MenuItem { title: "Settings…"; activated => { root.open-settings(); } }
             if !root.is-macos: MenuSeparator {}
             if !root.is-macos: MenuItem { title: "Quit"; shortcut: @keys(Control + Q); activated => { root.quit(); } }
         }
