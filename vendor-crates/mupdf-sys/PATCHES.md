@@ -22,3 +22,9 @@ Drop this directory and the `[patch.crates-io]` entry once upstream carries both
    against the Windows 11 SDK 10.0.26100 (`_CountOneBits64` in `winnt.h`,
    actions/runner-images#11684). `MUPDF_MSVC_PLATFORM_TOOLSET` still overrides,
    and the chosen toolset is printed as a build warning.
+6. `msbuild.rs`: when the Rust target uses `+crt-static` (the workspace's
+   `.cargo/config.toml` sets it for Windows), writes a
+   `platform/win32/Directory.Build.targets` that compiles every MuPDF project
+   with the static runtime (`/MT`, `/MTd` for Debug). MuPDF's projects use `/MD`,
+   and mixing the two fails to link with unresolved `__imp_*` CRT symbols.
+

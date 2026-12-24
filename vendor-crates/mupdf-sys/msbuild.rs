@@ -80,6 +80,32 @@ impl Msbuild {
         Ok(())
     }
 
+    /// PumaPDF patch: with `+crt-static` (see the workspace's
+    /// .cargo/config.toml) Rust links the static C runtime (/MT), so MuPDF
+    /// must be compiled with it too, or the link fails with unresolved
+    /// `__imp_*` CRT symbols. MuPDF's projects use /MD. A
+    /// Directory.Build.targets is imported after each project's own
+    /// settings, so its runtime choice wins for every project.
+    fn static_crt(&self, build_dir: &str) -> Result<()> {
+        let file_path = Path::new(build_dir).join("platform/win32/Directory.Build.targets");
+        let targets = r#"<Project>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'!='Debug'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>
+"#;
+        fs::write(&file_path, targets)
+            .map_err(|e| format!("Failed to write Directory.Build.targets: {e}"))?;
+        Ok(())
+    }
+
     pub fn build(mut self, target: &Target, build_dir: &str) -> Result<()> {
         self.cl.push("/MP".to_owned());
 
@@ -87,6 +113,11 @@ impl Msbuild {
         self.remove_libresources_fonts(build_dir)?;
         if !cfg!(feature = "tesseract") {
             self.disable_ocr(build_dir)?;
+        }
+        if env::var("CARGO_CFG_TARGET_FEATURE")
+            .is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
+        {
+            self.static_crt(build_dir)?;
         }
 
         let configuration = if target.debug_profile() {
