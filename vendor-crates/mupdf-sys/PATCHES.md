@@ -27,4 +27,9 @@ Drop this directory and the `[patch.crates-io]` entry once upstream carries both
    `platform/win32/Directory.Build.targets` that compiles every MuPDF project
    with the static runtime (`/MT`, `/MTd` for Debug). MuPDF's projects use `/MD`,
    and mixing the two fails to link with unresolved `__imp_*` CRT symbols.
+7. `mupdf/scripts/bin2coff.c` (MuPDF source): the `<label>_size` word that
+   follows each embedded resource (fonts, hyphenation tables) is placed at an
+   8-byte aligned offset. It used to follow the data directly, so it was often
+   unaligned, and the ARM64 linker rejects the load of an unaligned 32-bit
+   value (`LNK2048 ... expected to be 4 bytes aligned`, `LNK1165`).
 
