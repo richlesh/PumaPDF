@@ -42,6 +42,14 @@ use objc2_foundation::{MainThreadMarker, NSString};
 static ABOUT_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Set by our "Settings…" app-menu item (macOS puts Settings in the app menu).
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Set by the app-menu "Quit" item (Cmd+Q), which we take over from AppKit's
+/// `terminate:` so unsaved documents can be saved first.
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// True if the app-menu Quit item has been chosen since the last check.
+pub fn take_quit_requested() -> bool {
+    QUIT_REQUESTED.swap(false, Ordering::Relaxed)
+}
 
 /// True if the native About item has been chosen since the last check (clears
 /// the flag). Called from the UI event loop (see app.rs `tick`).
@@ -75,6 +83,11 @@ objc2::declare_class!(
         #[method(pumaSettings:)]
         unsafe fn puma_settings(&self, _sender: *mut AnyObject) {
             SETTINGS_REQUESTED.store(true, Ordering::Relaxed);
+        }
+
+        #[method(pumaQuit:)]
+        unsafe fn puma_quit(&self, _sender: *mut AnyObject) {
+            QUIT_REQUESTED.store(true, Ordering::Relaxed);
         }
     }
 );
@@ -118,6 +131,20 @@ pub fn enforce_app_menu() {
 
         let about_sel: Sel = sel!(pumaAbout:);
         let settings_sel: Sel = sel!(pumaSettings:);
+        let quit_sel: Sel = sel!(pumaQuit:);
+        let terminate_sel: Sel = sel!(terminate:);
+
+        // The Quit item (AppKit's terminate:), wherever muda put it.
+        let quit_item = (0..app_menu.numberOfItems())
+            .filter_map(|i| app_menu.itemAtIndex(i))
+            .find(|it| {
+                let a: Sel = msg_send![it, action];
+                a == terminate_sel || a == quit_sel
+            });
+        let quit_ok = quit_item.as_ref().map_or(true, |it| {
+            let a: Sel = msg_send![it, action];
+            a == quit_sel
+        });
 
         let about_action: Sel = msg_send![&about_item, action];
         let about_ok = about_action == about_sel;
@@ -134,7 +161,7 @@ pub fn enforce_app_menu() {
             false
         };
 
-        if about_ok && settings_present {
+        if about_ok && settings_present && quit_ok {
             return; // Nothing to do since muda's last rebuild.
         }
 
@@ -144,6 +171,11 @@ pub fn enforce_app_menu() {
             if !about_ok {
                 let _: () = msg_send![&about_item, setTarget: target_obj];
                 let _: () = msg_send![&about_item, setAction: about_sel];
+            }
+
+            if let (false, Some(item)) = (quit_ok, quit_item.as_ref()) {
+                let _: () = msg_send![item, setTarget: target_obj];
+                let _: () = msg_send![item, setAction: quit_sel];
             }
 
             if !settings_present {

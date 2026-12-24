@@ -26,6 +26,12 @@ pub struct Prefs {
     /// The optional AI service (Settings > AI service).
     #[serde(default)]
     pub ai: pumapdf_ai::AiConfig,
+    /// The Highlight color per theme (Settings); blank follows the OS.
+    #[serde(
+        default,
+        skip_serializing_if = "kit::highlight::UserHighlight::is_unset"
+    )]
+    pub highlight: kit::highlight::UserHighlight,
 }
 
 fn default_png_dpi() -> u32 {
@@ -35,6 +41,9 @@ fn default_png_dpi() -> u32 {
 impl kit::AppSettings for Prefs {
     const SLUG: &'static str = "pumapdf";
     const LICENSE_SALT: &'static str = LICENSE_SALT;
+    fn sanitize(&mut self) {
+        self.highlight = std::mem::take(&mut self.highlight).sanitized();
+    }
 }
 
 /// Whether `key` is a valid PumaPDF license for `email`.

@@ -30,6 +30,7 @@ pub(super) const MARK_HIT: i32 = 1;
 pub(super) const MARK_CURRENT_HIT: i32 = 2;
 pub(super) const MARK_REDACT: i32 = 3;
 pub(super) const MARK_REGION: i32 = 4;
+pub(super) const MARK_OBJECT: i32 = 5;
 
 /// State of the page tools, kept in [`Ctl`].
 #[derive(Default)]
@@ -45,6 +46,10 @@ pub struct ToolState {
     pub hits: Vec<(usize, Vec<Rect>)>,
     pub hit: usize,
     pub redact_marks: Vec<(usize, Rect)>,
+    /// The selected added text or signature: page, its page objects, its box.
+    pub object: Option<(usize, Vec<usize>, Rect)>,
+    /// The added text being edited in the dialog: page, its objects, its box.
+    pub text_edit: Option<(usize, Vec<usize>, Rect)>,
     /// Search terms whose hits were marked; the saved file is checked for them.
     pub redact_texts: Vec<String>,
     /// Where Add Text was clicked: page and point.
@@ -113,11 +118,19 @@ impl Ctl {
         let ok = |p: &usize| *p < count && *p < self.layout.ys.len();
         let t = &self.tools;
         let mut marks = Vec::new();
-        if let Some((p, r)) = t.region.filter(|(p, _)| ok(p)) {
+        // The I-beam selection is drawn as its text runs only.
+        let boxed = !matches!(t.tool, Some(Tool::Ibeam | Tool::RedactText));
+        // Redacting text lines: the text being dragged over shows as bars.
+        let sel_kind = if t.tool == Some(Tool::RedactText) {
+            MARK_REDACT
+        } else {
+            MARK_SELECTION
+        };
+        if let Some((p, r)) = t.region.filter(|(p, _)| ok(p) && boxed) {
             marks.push(self.mark(p, r, MARK_REGION));
         }
         for (p, r) in t.selection_rects.iter().filter(|(p, _)| ok(p)) {
-            marks.push(self.mark(*p, *r, MARK_SELECTION));
+            marks.push(self.mark(*p, *r, sel_kind));
         }
         for (i, (p, rects)) in t.hits.iter().enumerate().filter(|(_, (p, _))| ok(p)) {
             let kind = if i == t.hit {
@@ -129,6 +142,19 @@ impl Ctl {
         }
         for (p, r) in t.redact_marks.iter().filter(|(p, _)| ok(p)) {
             marks.push(self.mark(*p, *r, MARK_REDACT));
+        }
+        let w = self.window();
+        match t.object.as_ref().filter(|(p, _, _)| ok(p)) {
+            Some((p, _, r)) => {
+                let m = self.mark(*p, *r, MARK_OBJECT);
+                w.set_object_page(*p as i32);
+                w.set_object_x(m.x);
+                w.set_object_y(m.y);
+                w.set_object_width(m.width);
+                w.set_object_height(m.height);
+                marks.push(m);
+            }
+            None => w.set_object_page(-1),
         }
         t.marks.set_vec(marks);
     }
@@ -158,6 +184,7 @@ impl Ctl {
     /// The page changed: render it again and forget its text.
     pub(super) fn page_edited(&mut self, page: usize) {
         self.dirty = true;
+        self.snapshot();
         self.tools.chars.remove(&page);
         if let Some(s) = self.page_scale.get_mut(page) {
             *s = None;
@@ -176,17 +203,46 @@ impl Ctl {
     }
 
     pub(super) fn set_tool(&mut self, tool: Tool) {
-        self.tools.tool = Some(tool);
-        if tool != Tool::Signature {
+        let previous = self.tools.tool.unwrap_or(Tool::Select);
+        if previous != tool {
+            // The modes are exclusive: drop what the previous one left behind.
+            self.tools.region = None;
+            self.tools.selection_rects.clear();
+            self.tools.selection_text.clear();
+            self.tools.text_point = None;
             self.tools.signature = None;
+            self.tools.object = None;
+            self.tools.text_edit = None;
+            self.rebuild_marks();
         }
+        self.tools.tool = Some(tool);
         self.sync_tool_flags();
         self.set_status(match tool {
-            Tool::Select => "Drag over text to select it",
+            Tool::Object => "Click added text or a signature, then drag to move it",
+            Tool::Select => "Drag a rectangle over text to select it",
+            Tool::Ibeam => "Drag along the text to select it line by line",
             Tool::AddText => "Click where the text should start",
             Tool::Signature => "Drag a box for the signature, or click to place it",
             Tool::Redact => "Drag boxes over what to redact; click a box to remove it",
+            Tool::RedactText => {
+                "Drag along the text to redact it line by line; click a bar to remove it"
+            }
         });
+    }
+
+    /// I-beam mode, during a drag: highlight the text from the press to the
+    /// pointer as it moves.
+    pub(super) fn page_drag_live(&mut self, page: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let flow = matches!(self.tools.tool, Some(Tool::Ibeam | Tool::RedactText));
+        if page >= self.page_count() || !flow {
+            return;
+        }
+        if (x1 - x0).abs() < CLICK_SLOP && (y1 - y0).abs() < CLICK_SLOP {
+            return;
+        }
+        let a = self.px_to_pt(page, x0, y0);
+        let b = self.px_to_pt(page, x1, y1);
+        self.select_flow(page, a, b);
     }
 
     /// A drag (or click) on `page` from (`x0`, `y0`) to (`x1`, `y1`) pixels.
@@ -207,9 +263,49 @@ impl Ctl {
                     self.select(page, rect);
                 }
             }
+            Tool::Object => {
+                let hit = self.object_at(page, ax, ay);
+                let (pw, ph) = self.layout.sizes.get(page).copied().unwrap_or_default();
+                let off_page = x1 < 0.0 || y1 < 0.0 || x1 > pw || y1 > ph;
+                if click || hit.is_none() {
+                    self.tools.object = hit;
+                    self.rebuild_marks();
+                } else if off_page {
+                    self.tools.object = hit;
+                    self.rebuild_marks();
+                    self.show_message(
+                        "Objects stay on their page",
+                        &format!(
+                            "Added text and signatures cannot be dragged to another page. \
+                             To move one, select it, choose Edit > Cut ({0}X), go to the \
+                             other page and choose Edit > Paste ({0}V).",
+                            if cfg!(target_os = "macos") {
+                                "⌘"
+                            } else {
+                                "Ctrl+"
+                            }
+                        ),
+                    );
+                } else if let Some((_, members, _)) = hit {
+                    let (bx, by) = self.px_to_pt(page, x1, y1);
+                    self.move_object(page, members, bx - ax, by - ay);
+                }
+            }
+            Tool::Ibeam => {
+                if click {
+                    self.clear_selection();
+                } else {
+                    let b = self.px_to_pt(page, x1, y1);
+                    self.select_flow(page, (ax, ay), b);
+                }
+            }
             Tool::AddText => {
                 self.tools.text_point = Some((page, va.0, va.1));
+                self.tools.text_edit = None;
                 let w = self.window();
+                w.set_add_text_editing(false);
+                // New text starts empty, even after a cancelled add or an edit.
+                w.set_add_text_text(SharedString::new());
                 w.set_add_text_error(SharedString::new());
                 w.set_show_add_text(true);
             }
@@ -228,7 +324,25 @@ impl Ctl {
                 };
                 self.place_signature(page, target);
             }
-            Tool::Redact => {
+            Tool::RedactText if !click => {
+                let b = self.px_to_pt(page, x1, y1);
+                self.select_flow(page, (ax, ay), b);
+                let bars = std::mem::take(&mut self.tools.selection_rects);
+                self.clear_selection();
+                if bars.is_empty() {
+                    return;
+                }
+                let n = bars.len();
+                self.tools.redact_marks.extend(bars);
+                self.sync_tool_flags();
+                self.rebuild_marks();
+                self.snapshot_marks();
+                self.set_status(&format!(
+                    "Marked {n} line{} for redaction",
+                    if n == 1 { "" } else { "s" }
+                ));
+            }
+            Tool::Redact | Tool::RedactText => {
                 if click {
                     if let Some(i) = self
                         .tools
@@ -240,10 +354,238 @@ impl Ctl {
                     }
                 } else if rect.width() > 1.0 && rect.height() > 1.0 {
                     self.tools.redact_marks.push((page, rect));
+                } else {
+                    return;
                 }
                 self.sync_tool_flags();
                 self.rebuild_marks();
+                self.snapshot_marks();
             }
+        }
+    }
+
+    /// The added text or signature on `page` at (`x`, `y`) in page space,
+    /// the topmost one when they overlap.
+    fn object_at(&self, page: usize, x: f32, y: f32) -> Option<(usize, Vec<usize>, Rect)> {
+        let items = self
+            .doc
+            .as_ref()?
+            .lock()
+            .unwrap()
+            .movable_items(page)
+            .ok()?;
+        items
+            .into_iter()
+            .rev()
+            .find(|m| m.rect.contains(x, y))
+            .map(|m| (page, m.members, m.rect))
+    }
+
+    /// Mouse down in Select Object mode: select what is under the pointer.
+    pub(super) fn object_press(&mut self, page: usize, x: f32, y: f32) {
+        if page >= self.page_count() {
+            return;
+        }
+        let (px, py) = self.px_to_pt(page, x, y);
+        if let Some(hit) = self.object_at(page, px, py) {
+            self.tools.object = Some(hit);
+            self.rebuild_marks();
+        }
+    }
+
+    /// Double click in Select Object mode: edit the selected added text.
+    pub(super) fn object_edit(&mut self) {
+        let Some((page, members, rect)) = self.tools.object.clone() else {
+            return;
+        };
+        let info = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.lock().unwrap().text_info(page, &members).ok().flatten());
+        let Some(info) = info else { return };
+        let font = font_index(&info.font);
+        let w = self.window();
+        w.set_add_text_text(info.text.into());
+        w.set_add_text_font(font);
+        w.set_add_text_size(format!("{}", (info.size * 10.0).round() / 10.0).into());
+        w.set_add_text_color(
+            format!(
+                "{:02x}{:02x}{:02x}",
+                info.color[0], info.color[1], info.color[2]
+            )
+            .into(),
+        );
+        w.set_add_text_error(SharedString::new());
+        w.set_add_text_editing(true);
+        self.tools.text_edit = Some((page, members, rect));
+        w.set_show_add_text(true);
+    }
+
+    /// Put the selected added text or signature on the object clipboard.
+    pub(super) fn object_copy(&self) -> bool {
+        let Some((page, members, rect)) = self.tools.object.clone() else {
+            return false;
+        };
+        let Some(doc) = self.doc.clone() else {
+            return false;
+        };
+        let (vx, vy, w, h) = self.transform(page).rect_to_view(rect);
+        let d = doc.lock().unwrap();
+        let clip = match d.text_info(page, &members) {
+            Ok(Some(info)) => ObjClip::Text { info, at: (vx, vy) },
+            _ => match d.image_png(page, &members) {
+                Ok(Some(png)) => ObjClip::Image {
+                    png,
+                    at: (vx, vy),
+                    size: (w, h),
+                },
+                _ => return false,
+            },
+        };
+        drop(d);
+        OBJECT_CLIP.with(|c| *c.borrow_mut() = Some(clip));
+        // Paste becomes available in every window.
+        self.window().set_can_paste_object(true);
+        for other in windows() {
+            if let Ok(o) = other.try_borrow() {
+                o.window().set_can_paste_object(true);
+            }
+        }
+        self.set_status("Copied. Go to a page and choose Paste.");
+        true
+    }
+
+    pub(super) fn object_cut(&mut self) {
+        if self.object_copy() {
+            self.object_delete();
+            self.set_status("Cut. Go to a page and choose Paste.");
+        }
+    }
+
+    /// Paste the object clipboard on the current page, where it was on its
+    /// own page (kept inside this one). False when there is nothing to paste.
+    pub(super) fn object_paste(&mut self) -> bool {
+        let Some(clip) = OBJECT_CLIP.with(|c| c.borrow().clone()) else {
+            return false;
+        };
+        let Some(doc) = self.doc.clone() else {
+            return false;
+        };
+        let page = self.current.min(self.page_count().saturating_sub(1));
+        let (pw, ph) = self.page_pts.get(page).copied().unwrap_or((612.0, 792.0));
+        let t = self.transform(page);
+        let result = {
+            let mut d = doc.lock().unwrap();
+            let existing = d.movable_items(page).unwrap_or_default();
+            let before = existing.len();
+            // A copy pasted where an object already is (such as onto its own
+            // original) steps down and right so it can be seen.
+            let tops: Vec<(f32, f32)> = existing
+                .iter()
+                .map(|m| {
+                    let (x, y, _, _) = t.rect_to_view(m.rect);
+                    (x, y)
+                })
+                .collect();
+            let mut spot = match &clip {
+                ObjClip::Text { at, .. } | ObjClip::Image { at, .. } => *at,
+            };
+            while tops
+                .iter()
+                .any(|(x, y)| (x - spot.0).abs() < 3.0 && (y - spot.1).abs() < 3.0)
+            {
+                spot = (spot.0 + PASTE_STEP, spot.1 + PASTE_STEP);
+            }
+            let at = &spot;
+            let placed = match &clip {
+                ObjClip::Image { png, size, .. } => {
+                    let x = at.0.clamp(0.0, (pw - size.0).max(0.0));
+                    let y = at.1.clamp(0.0, (ph - size.1).max(0.0));
+                    d.add_image(
+                        page,
+                        t.rect_from_view((x, y), (x + size.0, y + size.1)),
+                        png,
+                    )
+                }
+                ObjClip::Text { info, .. } => {
+                    let style = TextStyle {
+                        font: font_name(&info.font).into(),
+                        size: info.size,
+                        color: info.color,
+                        ..TextStyle::default()
+                    };
+                    let (x, y) = t.to_page(at.0, at.1 + info.size * 0.8);
+                    d.add_text(page, x, y, &info.text, &style).and_then(|()| {
+                        // Line its box up with where the copy was, inside the page.
+                        let items = d.movable_items(page)?;
+                        let Some(new) = items.last() else {
+                            return Ok(());
+                        };
+                        let (vx, vy, w, h) = t.rect_to_view(new.rect);
+                        let tx = at.0.clamp(0.0, (pw - w).max(0.0));
+                        let ty = at.1.clamp(0.0, (ph - h).max(0.0));
+                        let (ax, ay) = t.to_page(vx, vy);
+                        let (bx, by) = t.to_page(tx, ty);
+                        d.move_objects(page, &new.members, bx - ax, by - ay)
+                    })
+                }
+            };
+            placed.and_then(|()| {
+                let items = d.movable_items(page)?;
+                Ok((items.len() > before)
+                    .then(|| items.into_iter().last())
+                    .flatten())
+            })
+        };
+        match result {
+            Ok(new) => {
+                self.page_edited(page);
+                self.tools.object = new.map(|m| (page, m.members, m.rect));
+                self.rebuild_marks();
+                self.set_status(&format!("Pasted on page {}", page + 1));
+            }
+            Err(e) => self.show_message("Could not paste", &e.to_string()),
+        }
+        true
+    }
+
+    /// Delete the selected added text or signature.
+    pub(super) fn object_delete(&mut self) -> bool {
+        let Some((page, members, _)) = self.tools.object.take() else {
+            return false;
+        };
+        let Some(doc) = self.doc.clone() else {
+            return false;
+        };
+        let result = doc.lock().unwrap().remove_objects(page, &members);
+        match result {
+            Ok(()) => {
+                self.page_edited(page);
+                self.rebuild_marks();
+                self.set_status("Deleted");
+            }
+            Err(e) => self.show_message("Could not delete it", &e.to_string()),
+        }
+        true
+    }
+
+    fn move_object(&mut self, page: usize, members: Vec<usize>, dx: f32, dy: f32) {
+        let Some(doc) = self.doc.clone() else { return };
+        let result = doc.lock().unwrap().move_objects(page, &members, dx, dy);
+        match result {
+            Ok(()) => {
+                self.page_edited(page);
+                // Select it again, where it is now.
+                self.tools.object = self
+                    .doc
+                    .as_ref()
+                    .and_then(|d| d.lock().unwrap().movable_items(page).ok())
+                    .and_then(|items| items.into_iter().find(|m| m.members == members))
+                    .map(|m| (page, m.members, m.rect));
+                self.rebuild_marks();
+                self.set_status("Moved. Save to keep it.");
+            }
+            Err(e) => self.show_message("Could not move it", &e.to_string()),
         }
     }
 
@@ -260,8 +602,46 @@ impl Ctl {
         self.tools.selection_text = pumapdf_core::text::text_in_rect(self.chars_of(page), rect);
         self.tools.selection_rects = merge_runs(&chars).into_iter().map(|r| (page, r)).collect();
         self.tools.region = Some((page, rect));
+        self.selection_done();
+    }
+
+    /// I-beam selection: the text flowing from the character nearest
+    /// (`ax`, `ay`) to the one nearest (`bx`, `by`), in PDF page space.
+    fn select_flow(&mut self, page: usize, a: (f32, f32), b: (f32, f32)) {
+        let chars = self.chars_of(page).to_vec();
+        let nearest = |(x, y): (f32, f32)| {
+            chars
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let dx = (c.rect.left - x).max(x - c.rect.right).max(0.0);
+                    let dy = (c.rect.bottom - y).max(y - c.rect.top).max(0.0);
+                    (i, dx * dx + 16.0 * dy * dy)
+                })
+                .min_by(|p, q| p.1.total_cmp(&q.1))
+                .map(|p| p.0)
+        };
+        let (Some(i), Some(j)) = (nearest(a), nearest(b)) else {
+            return self.clear_selection();
+        };
+        let picked = &chars[i.min(j)..=i.max(j)];
+        let rects = merge_runs(picked);
+        let Some(bounds) = rects.iter().copied().reduce(|u, r| u.union(&r)) else {
+            return self.clear_selection();
+        };
+        self.tools.selection_text =
+            pumapdf_core::text::join_lines(&pumapdf_core::text::group_lines(picked));
+        self.tools.selection_rects = rects.into_iter().map(|r| (page, r)).collect();
+        self.tools.region = Some((page, bounds));
+        self.selection_done();
+    }
+
+    fn selection_done(&mut self) {
         self.sync_tool_flags();
         self.rebuild_marks();
+        if self.tools.tool == Some(Tool::RedactText) {
+            return; // the text becomes redaction bars, not a selection
+        }
         let n = self
             .tools
             .selection_text
@@ -357,8 +737,12 @@ impl Ctl {
         } else {
             std::mem::take(&mut self.tools.selection_rects)
         };
+        if rects.is_empty() {
+            return;
+        }
         self.tools.redact_marks.extend(rects);
         self.clear_selection();
+        self.snapshot_marks();
     }
 
     pub(super) fn mark_search_hits(&mut self) {
@@ -382,6 +766,7 @@ impl Ctl {
         self.window().set_find_status(SharedString::new());
         self.sync_tool_flags();
         self.rebuild_marks();
+        self.snapshot_marks();
         self.set_status(&format!(
             "Marked {n} match{} for redaction",
             if n == 1 { "" } else { "es" }
@@ -389,10 +774,14 @@ impl Ctl {
     }
 
     pub(super) fn clear_redaction_marks(&mut self) {
+        if self.tools.redact_marks.is_empty() {
+            return;
+        }
         self.tools.redact_marks.clear();
         self.tools.redact_texts.clear();
         self.sync_tool_flags();
         self.rebuild_marks();
+        self.snapshot_marks();
     }
 
     /// The marks grouped by page, as the redaction engine takes them.
@@ -422,16 +811,22 @@ impl Ctl {
             texts: self.tools.redact_texts.clone(),
         };
         let texts = self.tools.redact_texts.clone();
+        let password = self.password.clone();
         let tx = self.tasks_tx.clone();
         let Some(doc) = self.doc.clone() else { return };
-        self.set_status("Redacting and checking the result…");
+        self.set_status("Applying the redactions and checking the result…");
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<Vec<u8>> {
                 let bytes = doc.lock().unwrap().to_bytes()?;
                 let redacted = pumapdf_redact::redact_with_report(&bytes, &areas, &options)?;
                 pumapdf_redact::verify(&redacted.bytes, &areas, &texts)?.ensure()?;
+                // A protected document is written protected again.
+                let out = match &password {
+                    Some(pw) => pumapdf_redact::protect::encrypt(&redacted.bytes, pw, "")?,
+                    None => redacted.bytes.clone(),
+                };
                 let tmp = path.with_extension("pdf.pumapdf-tmp");
-                std::fs::write(&tmp, &redacted.bytes)?;
+                std::fs::write(&tmp, &out)?;
                 std::fs::rename(&tmp, &path)?;
                 Ok(redacted.bytes)
             })();
@@ -442,20 +837,31 @@ impl Ctl {
         });
     }
 
-    /// Open the verified redacted file in place of the document.
-    pub(super) fn redacted(&mut self, path: PathBuf, bytes: Vec<u8>) {
+    /// The redacting save finished: show the saved, redacted document.
+    /// Returns whether it worked.
+    pub(super) fn redacted(&mut self, path: PathBuf, bytes: Vec<u8>) -> bool {
         match Document::from_bytes(bytes, None) {
             Ok(doc) => {
                 let n = self.tools.redact_marks.len();
+                let password = self.password.take();
+                let (current, scroll) = (self.current, self.window().get_scroll_y());
                 self.remember_dir(&path);
                 self.load(Some(doc), Some(path.clone()));
+                self.password = password;
+                self.go_to_page(current.min(self.page_count().saturating_sub(1)));
+                self.window().set_scroll_y(scroll);
+                self.refresh_view();
                 self.set_status(&format!(
-                    "Redacted {n} area{} and saved {}. The check found none of the redacted text.",
+                    "Saved {} with {n} redaction{} applied. The check found none of the redacted text.",
+                    self.file_name(),
                     if n == 1 { "" } else { "s" },
-                    path.display()
                 ));
+                true
             }
-            Err(e) => self.show_message("Could not open the redacted file", &e.to_string()),
+            Err(e) => {
+                self.show_message("Could not open the redacted file", &e.to_string());
+                false
+            }
         }
     }
 
@@ -463,7 +869,12 @@ impl Ctl {
 
     pub(super) fn add_text_ok(&mut self) {
         let w = self.window();
-        let Some((page, vx, vy)) = self.tools.text_point else {
+        let editing = self.tools.text_edit.clone();
+        let Some((page, vx, vy)) = editing
+            .as_ref()
+            .map(|(p, _, _)| (*p, 0.0, 0.0))
+            .or(self.tools.text_point)
+        else {
             return;
         };
         let text = w.get_add_text_text().to_string();
@@ -479,13 +890,7 @@ impl Ctl {
                 "The color must be six hex digits, such as 000000 or 1a4fd0.".into(),
             );
         };
-        let font = [
-            "helvetica",
-            "helvetica-bold",
-            "times",
-            "times-bold",
-            "courier",
-        ][w.get_add_text_font().clamp(0, 4) as usize];
+        let font = FONTS[w.get_add_text_font().clamp(0, 4) as usize];
         let style = TextStyle {
             font: font.into(),
             size,
@@ -494,17 +899,42 @@ impl Ctl {
         };
         // The click is the top left of the text; the engine wants the
         // baseline, which is lower on the page as displayed.
-        let (x, y) = self.transform(page).to_page(vx, vy + size * 0.8);
-        let result = self
-            .doc
-            .as_ref()
-            .map(|d| d.lock().unwrap().add_text(page, x, y, &text, &style));
+        let (x, y) = match &editing {
+            Some((_, _, old)) => (old.left, old.top - size * 0.8),
+            None => self.transform(page).to_page(vx, vy + size * 0.8),
+        };
+        let result = self.doc.as_ref().map(|d| {
+            let mut d = d.lock().unwrap();
+            if let Some((_, members, _)) = &editing {
+                d.remove_objects(page, members)?;
+            }
+            d.add_text(page, x, y, &text, &style)
+        });
         match result {
             Some(Ok(())) => {
                 w.set_show_add_text(false);
                 w.set_add_text_text(SharedString::new());
+                self.tools.text_edit = None;
+                self.tools.object = None;
+                // An edited text goes back where its top left was.
+                if let Some((_, _, old)) = editing {
+                    let doc = self.doc.clone().unwrap();
+                    let mut d = doc.lock().unwrap();
+                    if let Some(new) = d
+                        .movable_items(page)
+                        .ok()
+                        .and_then(|i| i.into_iter().last())
+                    {
+                        let _ = d.move_objects(
+                            page,
+                            &new.members,
+                            old.left - new.rect.left,
+                            old.top - new.rect.top,
+                        );
+                    }
+                }
                 self.page_edited(page);
-                self.set_status("Text added. Save to keep it.");
+                self.set_status("Text saved. Save the file to keep it.");
             }
             Some(Err(e)) => w.set_add_text_error(e.to_string().into()),
             None => {}
@@ -683,9 +1113,12 @@ impl Ctl {
                 w.set_show_form_dialog(false);
                 self.dirty = true;
                 let pages: BTreeSet<usize> = self.tools.form.iter().map(|f| f.page).collect();
+                self.hold_history = true;
                 for p in pages {
                     self.page_edited(p);
                 }
+                self.hold_history = false;
+                self.snapshot();
                 self.set_status(&format!(
                     "Filled {} field{}{}. Save to keep the values.",
                     edits.len(),
@@ -907,6 +1340,59 @@ pub fn merge_runs(chars: &[CharBox]) -> Vec<Rect> {
         out.push(r);
     }
     out
+}
+
+/// What Cut or Copy took in Select Object mode, shared by all windows.
+#[derive(Clone)]
+enum ObjClip {
+    /// Added text, with its top left in view points on its page.
+    Text {
+        info: pumapdf_core::TextInfo,
+        at: (f32, f32),
+    },
+    /// A signature: PNG, top left and size in view points.
+    Image {
+        png: Vec<u8>,
+        at: (f32, f32),
+        size: (f32, f32),
+    },
+}
+
+thread_local! {
+    static OBJECT_CLIP: RefCell<Option<ObjClip>> = const { RefCell::new(None) };
+}
+
+pub(super) fn has_object_clip() -> bool {
+    OBJECT_CLIP.with(|c| c.borrow().is_some())
+}
+
+/// How far a pasted copy steps from an object at the same spot, in points.
+const PASTE_STEP: f32 = 12.0;
+
+/// The Add Text dialog's fonts, in its order.
+const FONTS: [&str; 5] = [
+    "helvetica",
+    "helvetica-bold",
+    "times",
+    "times-bold",
+    "courier",
+];
+
+/// The Add Text dialog's font for a font name stored in the PDF.
+fn font_index(pdf_name: &str) -> i32 {
+    let name = pdf_name.to_lowercase();
+    let bold = name.contains("bold");
+    match (name.contains("courier"), name.contains("times"), bold) {
+        (true, _, _) => 4,
+        (_, true, true) => 3,
+        (_, true, false) => 2,
+        (_, _, true) => 1,
+        _ => 0,
+    }
+}
+
+fn font_name(pdf_name: &str) -> &'static str {
+    FONTS[font_index(pdf_name) as usize]
 }
 
 pub fn parse_hex_color(s: &str) -> Option<[u8; 3]> {

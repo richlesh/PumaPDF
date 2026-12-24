@@ -4,7 +4,8 @@
 import { Button, ScrollView, Palette, HorizontalBox, VerticalBox, ComboBox } from "std-widgets.slint";
 import { Theme, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
-import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog } from "dialogs.slint";
+import { Swatch, HlCell } from "@glowingcat/highlight.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog } from "dialogs.slint";
 export { FieldRow }
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
@@ -39,13 +40,68 @@ export struct Mark {
 }
 
 // What a drag or click on a page does.
-export enum Tool { select, add-text, signature, redact }
+export enum Tool { select, add-text, signature, redact, ibeam, object, redact-text }
 
 // Which page-range dialog is open.
 export enum RangeOp { none, export-png, remove, extract }
 
+// A toolbar button: text or an icon, drawn with the highlight color while
+// `checked`.
+component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    // Draw the icon in the text color (false: keep the icon's own colors).
+    in property <bool> tint: true;
+    in property <string> label;
+    // Shown on hover; the label when empty.
+    in property <string> tip;
+    callback clicked();
+    min-width: 36px;
+    height: 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.checked ? Theme.highlight : Theme.border;
+    background: root.checked ? Theme.highlight : (ta.has-hover && root.enabled ? Theme.hover-row : transparent);
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        if root.text != "": Text {
+            text: root.text;
+            color: root.checked ? Theme.highlight-text : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.text == "": Image {
+            source: root.icon;
+            // A full-color icon (tint false) is drawn as it is.
+            colorize: !root.tint ? transparent : root.checked ? Theme.highlight-text : Theme.text;
+            width: 24px;
+            height: 22px;
+            image-fit: contain;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tip != "" ? root.tip : root.label != "" ? root.label : root.text}"); }
+}
+
 export component MainWindow inherits Window {
     out property <string> window-title: root.doc-title == "" ? "PumaPDF" : root.doc-title + (root.dirty ? " — Edited" : "") + " — PumaPDF";
+    // How shortcuts are written in tooltips.
+    property <string> mod-key: root.is-macos ? "⌘" : "Ctrl+";
     title: root.window-title;
     preferred-width: 1100px;
     preferred-height: 800px;
@@ -93,11 +149,24 @@ export component MainWindow inherits Window {
     in-out property <Tool> tool: Tool.select;
     in property <[Mark]> marks;
     in property <bool> has-selection;
+    // Something was cut or copied in Select Object mode (in any window).
+    in property <bool> can-paste-object;
     in property <int> redact-count;
     in-out property <bool> show-find;
     in-out property <string> find-text;
     in property <string> find-status;
     property <int> drag-page: -1;
+    // The selected added text or signature: its page and box in page pixels.
+    in property <int> object-page: -1;
+    in property <length> object-x;
+    in property <length> object-y;
+    in property <length> object-width;
+    in property <length> object-height;
+    callback object-double-click();
+    callback object-delete();
+    callback object-press(int, length, length); // page, x, y
+    // I-beam mode: the pointer moved with the button down; select as it goes.
+    callback page-drag-live(int, length, length, length, length);
     callback page-drag(int, length, length, length, length); // page, x0, y0, x1, y1
     callback tool-changed(Tool);
     callback find(string);
@@ -105,8 +174,8 @@ export component MainWindow inherits Window {
     callback mark-selection();
     callback mark-search-hits();
     callback clear-marks();
-    callback show-redact();
     callback redact-ok();
+    callback redact-cancel();
     callback show-print();
     callback print-ok();
     callback show-markdown();
@@ -125,6 +194,13 @@ export component MainWindow inherits Window {
     callback result-copy();
 
     callback open-file();
+    callback new-window();
+    // Window menu: 0 minimize, 1 zoom, 2 next window, 3 previous window.
+    callback window-command(int);
+    callback window-chosen(int);
+    // The open windows' titles, shared by all windows, and this one's place.
+    in property <[string]> window-names;
+    in property <int> window-index: -1;
     callback save();
     callback save-as();
     callback close-doc();
@@ -136,6 +212,13 @@ export component MainWindow inherits Window {
     callback zoom-actual();
     callback zoom-fit();
     callback go-to-page(int);                // one-based
+    // Show the Go to Page dialog, starting with the current page.
+    public function open-go-to-page() {
+        if root.doc-loaded && !root.modal {
+            root.go-to-page-text = root.current-page;
+            root.show-go-to-page = true;
+        }
+    }
     callback view-changed();
     callback thumb-clicked(int, bool, bool); // index, toggle, extend
 
@@ -169,6 +252,7 @@ export component MainWindow inherits Window {
     in-out property <string> add-text-size: "12";
     in-out property <string> add-text-color: "000000";
     in-out property <string> add-text-error;
+    in-out property <bool> add-text-editing;
     in-out property <bool> show-signatures-dialog;
     in property <[string]> signature-names;
     in property <[image]> signature-previews;
@@ -201,6 +285,8 @@ export component MainWindow inherits Window {
     in-out property <bool> redact-keep-metadata;
     in-out property <bool> show-result;
     in-out property <bool> show-password;
+    in-out property <bool> show-go-to-page;
+    in-out property <string> go-to-page-text;
     in-out property <string> password-file;
     in-out property <string> password-text;
     in-out property <string> password-error;
@@ -222,6 +308,12 @@ export component MainWindow inherits Window {
     callback settings-save();
     callback settings-cancel();
     callback font-size-changed(int);
+    // Settings > Highlight: the color for the current theme (blank: the OS's).
+    in property <string> hl-hex;
+    in property <color> hl-color;
+    in property <[Swatch]> hl-presets;
+    callback hl-edited(string);
+    callback hl-refresh();
     callback open-url(string);
 
     // Edit-menu broadcast to the focused text field (see the kit's ClipField).
@@ -230,13 +322,17 @@ export component MainWindow inherits Window {
     // Rust handles `edit` first: Copy with a page text selection and no
     // dialog open copies the selection; otherwise it calls broadcast-edit.
     callback edit(int);
+    callback undo();
+    callback redo();
+    in property <bool> can-undo;
+    in property <bool> can-redo;
     public function broadcast-edit(op: int) { root.edit-op = op; root.edit-serial += 1; }
 
     property <bool> modal: root.show-about || root.show-splash || root.show-license
         || root.show-settings || root.show-unsaved || root.show-message
         || root.range-op != RangeOp.none || root.split-open
         || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
-        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password;
+        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page;
     out property <bool> dialog-open: root.modal;
 
     // On macOS, About and Settings go in the application menu (see
@@ -244,10 +340,11 @@ export component MainWindow inherits Window {
     MenuBar {
         Menu {
             title: "File";
+            MenuItem { title: "New Window"; shortcut: @keys(Control + N); activated => { root.new-window(); } }
             MenuItem { title: "Open…"; shortcut: @keys(Control + O); activated => { root.open-file(); } }
             MenuItem { title: "Save"; enabled: root.doc-loaded && root.dirty; shortcut: @keys(Control + S); activated => { root.save(); } }
             MenuItem { title: "Save As…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + S); activated => { root.save-as(); } }
-            MenuItem { title: "Close"; enabled: root.doc-loaded; shortcut: @keys(Control + W); activated => { root.close-doc(); } }
+            MenuItem { title: "Close"; shortcut: @keys(Control + W); activated => { root.close-doc(); } }
             MenuSeparator {}
             MenuItem { title: "Export Pages as PNG…"; enabled: root.doc-loaded; shortcut: @keys(Control + E); activated => { root.show-range-dialog(RangeOp.export-png); } }
             MenuItem { title: "Export as Markdown…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + E); activated => { root.show-markdown(); } }
@@ -260,10 +357,15 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "Edit";
-            MenuItem { title: "Cut"; activated => { root.edit(1); } }
-            MenuItem { title: "Copy"; activated => { root.edit(2); } }
-            MenuItem { title: "Paste"; activated => { root.edit(3); } }
-            MenuItem { title: "Select All"; activated => { root.edit(4); } }
+            MenuItem { title: "Undo"; enabled: root.can-undo && !root.dialog-open; shortcut: @keys(Control + Z); activated => { root.undo(); } }
+            MenuItem { title: "Redo"; enabled: root.can-redo && !root.dialog-open; shortcut: @keys(Control + Shift + Z); activated => { root.redo(); } }
+            MenuSeparator {}
+            // In a dialog they edit its text fields. On the page: Select
+            // Object cuts, copies and pastes added text and signatures; the
+            // text selection tools only copy; the other tools use none.
+            MenuItem { title: "Cut"; enabled: root.dialog-open || (root.tool == Tool.object && root.object-page >= 0); shortcut: @keys(Control + X); activated => { root.edit(1); } }
+            MenuItem { title: "Copy"; enabled: root.dialog-open || (root.tool == Tool.object && root.object-page >= 0) || ((root.tool == Tool.select || root.tool == Tool.ibeam) && root.has-selection); shortcut: @keys(Control + C); activated => { root.edit(2); } }
+            MenuItem { title: "Paste"; enabled: root.dialog-open || (root.tool == Tool.object && root.can-paste-object); shortcut: @keys(Control + V); activated => { root.edit(3); } }
             MenuSeparator {}
             MenuItem { title: "Find…"; enabled: root.doc-loaded; shortcut: @keys(Control + F); activated => { root.show-find = true; } }
             MenuItem { title: "Find Next"; enabled: root.doc-loaded; shortcut: @keys(Control + G); activated => { root.find-step(false); } }
@@ -277,16 +379,20 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "Tools";
-            MenuItem { title: "Select Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "1"); activated => { root.tool-changed(Tool.select); } }
-            MenuItem { title: "Add Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "2"); activated => { root.tool-changed(Tool.add-text); } }
-            MenuItem { title: "Signatures…"; enabled: root.doc-loaded; shortcut: @keys(Control + "3"); activated => { root.show-signatures(); } }
+            // In toolbar order, Ctrl/Cmd+1 to 7.
+            MenuItem { title: "Select Object"; enabled: root.doc-loaded; shortcut: @keys(Control + "1"); activated => { root.tool-changed(Tool.object); } }
+            MenuItem { title: "Select Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "2"); activated => { root.tool-changed(Tool.select); } }
+            MenuItem { title: "Select Text Along Lines"; enabled: root.doc-loaded; shortcut: @keys(Control + "3"); activated => { root.tool-changed(Tool.ibeam); } }
+            MenuItem { title: "Add Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "4"); activated => { root.tool-changed(Tool.add-text); } }
+            MenuItem { title: "Signatures…"; enabled: root.doc-loaded; shortcut: @keys(Control + "5"); activated => { root.show-signatures(); } }
+            MenuItem { title: "Redact Area"; enabled: root.doc-loaded; shortcut: @keys(Control + "6"); activated => { root.tool-changed(Tool.redact); } }
+            MenuItem { title: "Redact Text Lines"; enabled: root.doc-loaded; shortcut: @keys(Control + "7"); activated => { root.tool-changed(Tool.redact-text); } }
+            MenuSeparator {}
             MenuItem { title: "Fill Form…"; enabled: root.doc-loaded; activated => { root.show-form(); } }
             MenuSeparator {}
-            MenuItem { title: "Redact"; enabled: root.doc-loaded; shortcut: @keys(Control + "4"); activated => { root.tool-changed(Tool.redact); } }
             MenuItem { title: "Mark Selection for Redaction"; enabled: root.has-selection; activated => { root.mark-selection(); } }
             MenuItem { title: "Mark All Search Results for Redaction"; enabled: root.doc-loaded && root.find-text != ""; activated => { root.mark-search-hits(); } }
             MenuItem { title: "Clear Redaction Marks"; enabled: root.redact-count > 0; activated => { root.clear-marks(); } }
-            MenuItem { title: "Apply Redactions…"; enabled: root.redact-count > 0; activated => { root.show-redact(); } }
             MenuSeparator {}
             MenuItem { title: "Selection as Markdown Table (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(0); } }
             MenuItem { title: "Selection as LaTeX Formula (AI)"; enabled: root.has-selection && root.ai-ready; activated => { root.ai-region(1); } }
@@ -303,6 +409,22 @@ export component MainWindow inherits Window {
             MenuItem { title: "Previous Page"; enabled: root.doc-loaded && root.current-page > 1; activated => { root.go-to-page(root.current-page - 1); } }
             MenuItem { title: "Next Page"; enabled: root.doc-loaded && root.current-page < root.page-count; activated => { root.go-to-page(root.current-page + 1); } }
             MenuItem { title: "Last Page"; enabled: root.doc-loaded; activated => { root.go-to-page(root.page-count); } }
+            MenuItem { title: "Go to Page…"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift + N); activated => { root.open-go-to-page(); } }
+        }
+        Menu {
+            title: "Window";
+            MenuItem { title: "Minimize"; shortcut: @keys(Control + M); activated => { root.window-command(0); } }
+            MenuItem { title: "Zoom"; activated => { root.window-command(1); } }
+            MenuSeparator {}
+            MenuItem { title: "Next Window"; enabled: root.window-names.length > 1; shortcut: @keys(Control + "`"); activated => { root.window-command(2); } }
+            MenuItem { title: "Previous Window"; enabled: root.window-names.length > 1; shortcut: @keys(Control + Shift + "`"); activated => { root.window-command(3); } }
+            MenuSeparator {}
+            for name[i] in root.window-names: MenuItem {
+                title: name;
+                checkable: true;
+                checked: i == root.window-index;
+                activated => { root.window-chosen(i); }
+            }
         }
         Menu {
             title: "Help";
@@ -315,6 +437,10 @@ export component MainWindow inherits Window {
     keys := FocusScope {
         key-pressed(e) => {
             if root.modal || !root.doc-loaded { return reject; }
+            if (e.text == Key.Backspace || e.text == Key.Delete) && root.tool == Tool.object && root.object-page >= 0 {
+                root.object-delete();
+                return accept;
+            }
             if e.text == Key.PageDown || e.text == " " {
                 root.scroll-y = max(root.scroll-y - root.view-height * 0.9, min(0px, root.view-height - root.doc-height));
                 return accept;
@@ -346,30 +472,40 @@ export component MainWindow inherits Window {
                 bar := HorizontalBox {
                     padding: 6px;
                     spacing: 6px;
-                    Button { text: "Open…"; clicked => { root.open-file(); } }
-                    Button { text: "Save"; enabled: root.doc-loaded && root.dirty; clicked => { root.save(); } }
+                    ToolButton { icon: @image-url("icons/open.svg"); label: "Open"; tip: "Open… (" + root.mod-key + "O)"; clicked => { root.open-file(); } }
+                    ToolButton { icon: @image-url("icons/save.svg"); label: "Save"; tip: "Save (" + root.mod-key + "S)"; enabled: root.doc-loaded && root.dirty; clicked => { root.save(); } }
                     Rectangle { width: 8px; }
-                    Button { text: "◀"; enabled: root.doc-loaded && root.current-page > 1; accessible-label: "Previous Page"; clicked => { root.go-to-page(root.current-page - 1); } }
+                    ToolButton { icon: @image-url("icons/prev.svg"); label: "Previous Page"; enabled: root.doc-loaded && root.current-page > 1; clicked => { root.go-to-page(root.current-page - 1); } }
                     Text {
                         text: root.doc-loaded ? "Page " + root.current-page + " of " + root.page-count : "No document";
                         color: Theme.text;
                         vertical-alignment: center;
                         min-width: 110px;
                         horizontal-alignment: center;
+                        // Double-click to type a page number.
+                        TouchArea {
+                            enabled: root.doc-loaded;
+                            double-clicked => { root.open-go-to-page(); }
+                            Tooltip { text: @markdown("Double-click to go to a page (\{root.mod-key}Shift+N)"); }
+                        }
                     }
-                    Button { text: "▶"; enabled: root.doc-loaded && root.current-page < root.page-count; accessible-label: "Next Page"; clicked => { root.go-to-page(root.current-page + 1); } }
+                    ToolButton { icon: @image-url("icons/next.svg"); label: "Next Page"; enabled: root.doc-loaded && root.current-page < root.page-count; clicked => { root.go-to-page(root.current-page + 1); } }
                     Rectangle { width: 8px; }
-                    Button { text: "−"; enabled: root.doc-loaded; accessible-label: "Zoom Out"; clicked => { root.zoom-out(); } }
+                    ToolButton { icon: @image-url("icons/zoom-out.svg"); enabled: root.doc-loaded; label: "Zoom Out"; tip: "Zoom Out (" + root.mod-key + "−)"; clicked => { root.zoom-out(); } }
                     Text { text: root.zoom-percent + "%"; color: Theme.text; vertical-alignment: center; min-width: 48px; horizontal-alignment: center; }
-                    Button { text: "+"; enabled: root.doc-loaded; accessible-label: "Zoom In"; clicked => { root.zoom-in(); } }
-                    Button { text: "Fit Width"; enabled: root.doc-loaded; checkable: true; checked: root.fit-width; clicked => { root.zoom-fit(); } }
+                    ToolButton { icon: @image-url("icons/zoom-in.svg"); enabled: root.doc-loaded; label: "Zoom In"; tip: "Zoom In (" + root.mod-key + "+)"; clicked => { root.zoom-in(); } }
+                    ToolButton { icon: @image-url("icons/fit-width.svg"); label: "Fit Width"; tip: "Fit Width (" + root.mod-key + "9)"; enabled: root.doc-loaded; checked: root.fit-width; clicked => { root.zoom-fit(); } }
+                    ToolButton { icon: @image-url("icons/actual-size.svg"); label: "Actual Size"; tip: "Actual Size, 100% (" + root.mod-key + "0)"; enabled: root.doc-loaded; checked: root.doc-loaded && !root.fit-width && root.zoom-percent == 100; clicked => { root.zoom-actual(); } }
                     Rectangle { width: 8px; }
-                    Button { text: "Select"; checkable: true; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
-                    Button { text: "Text"; checkable: true; checked: root.tool == Tool.add-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.add-text); } }
-                    Button { text: "Sign"; checkable: true; checked: root.tool == Tool.signature; enabled: root.doc-loaded; clicked => { root.show-signatures(); } }
-                    Button { text: "Redact"; checkable: true; checked: root.tool == Tool.redact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact); } }
+                    ToolButton { icon: @image-url("icons/object.svg"); label: "Select Object"; tip: "Select Object: move, edit, cut and paste added text and signatures (" + root.mod-key + "1)"; checked: root.tool == Tool.object; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.object); } }
+                    ToolButton { icon: @image-url("icons/select.svg"); label: "Select Text Rectangle"; tip: "Select text with a rectangle (" + root.mod-key + "2)"; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
+                    ToolButton { icon: @image-url("icons/ibeam.svg"); label: "Select Text Along Lines"; tip: "Select text line by line (" + root.mod-key + "3)"; checked: root.tool == Tool.ibeam; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.ibeam); } }
+                    ToolButton { icon: @image-url("icons/text.svg"); label: "Add Text"; tip: "Add Text: click where it should start (" + root.mod-key + "4)"; checked: root.tool == Tool.add-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.add-text); } }
+                    ToolButton { icon: @image-url("icons/sign.svg"); label: "Sign"; tip: "Sign: place a saved signature (" + root.mod-key + "5)"; checked: root.tool == Tool.signature; enabled: root.doc-loaded; clicked => { root.show-signatures(); } }
+                    ToolButton { icon: @image-url("icons/redact-box.svg"); tint: false; label: "Redact Area"; tip: "Redact Area: drag boxes over what to remove (" + root.mod-key + "6)"; checked: root.tool == Tool.redact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact); } }
+                    ToolButton { icon: @image-url("icons/redact.svg"); label: "Redact Text Lines"; tip: "Redact Text Lines: drag along the text to remove (" + root.mod-key + "7)"; checked: root.tool == Tool.redact-text; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.redact-text); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: "Print…"; enabled: root.doc-loaded; clicked => { root.show-print(); } }
+                    ToolButton { icon: @image-url("icons/print.svg"); label: "Print"; tip: "Print… (" + root.mod-key + "P)"; enabled: root.doc-loaded; clicked => { root.show-print(); } }
                 }
             }
             Rectangle { height: 1px; background: Theme.hairline; }
@@ -402,13 +538,12 @@ export component MainWindow inherits Window {
                 redact-row := HorizontalBox {
                     padding: 6px;
                     Text {
-                        text: root.redact-count + " area" + (root.redact-count == 1 ? "" : "s") + " marked for redaction. Nothing is removed until you apply the redactions.";
+                        text: root.redact-count + " area" + (root.redact-count == 1 ? "" : "s") + " marked for redaction. They are applied when you save.";
                         color: white;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     Button { text: "Clear Marks"; clicked => { root.clear-marks(); } }
-                    Button { text: "Apply Redactions…"; primary: true; clicked => { root.show-redact(); } }
                 }
             }
 
@@ -483,11 +618,16 @@ export component MainWindow inherits Window {
                             drop-shadow-color: #00000070;
                             Image { source: p.image; width: parent.width; height: parent.height; image-fit: fill; }
                             ta := TouchArea {
-                                mouse-cursor: root.tool == Tool.select ? MouseCursor.text : MouseCursor.crosshair;
+                                double-clicked => { if root.tool == Tool.object { root.object-double-click(); } }
+                                mouse-cursor: root.tool == Tool.ibeam || root.tool == Tool.redact-text ? MouseCursor.text : root.tool == Tool.object ? MouseCursor.default : MouseCursor.crosshair;
                                 pointer-event(e) => {
                                     if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                                         root.drag-page = pi;
                                         keys.focus();
+                                        if root.tool == Tool.object { root.object-press(pi, self.mouse-x, self.mouse-y); }
+                                    }
+                                    if e.kind == PointerEventKind.move && self.pressed && root.drag-page == pi && (root.tool == Tool.ibeam || root.tool == Tool.redact-text) {
+                                        root.page-drag-live(pi, self.pressed-x, self.pressed-y, self.mouse-x, self.mouse-y);
                                     }
                                     if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-page == pi {
                                         root.drag-page = -1;
@@ -495,14 +635,25 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
-                            if ta.pressed && root.drag-page == pi && root.tool != Tool.add-text: Rectangle {
+                            if ta.pressed && root.drag-page == pi && root.tool == Tool.object && root.object-page == pi
+                                && ta.pressed-x >= root.object-x && ta.pressed-x <= root.object-x + root.object-width
+                                && ta.pressed-y >= root.object-y - p.y && ta.pressed-y <= root.object-y - p.y + root.object-height: Rectangle {
+                                x: root.object-x + ta.mouse-x - ta.pressed-x;
+                                y: root.object-y - p.y + ta.mouse-y - ta.pressed-y;
+                                width: root.object-width;
+                                height: root.object-height;
+                                border-width: 2px;
+                                border-color: Theme.highlight;
+                                background: Theme.highlight.with-alpha(0.2);
+                            }
+                            if ta.pressed && root.drag-page == pi && root.tool != Tool.add-text && root.tool != Tool.object && root.tool != Tool.ibeam && root.tool != Tool.redact-text: Rectangle {
                                 x: min(ta.pressed-x, ta.mouse-x);
                                 y: min(ta.pressed-y, ta.mouse-y);
                                 width: abs(ta.mouse-x - ta.pressed-x);
                                 height: abs(ta.mouse-y - ta.pressed-y);
                                 border-width: 1px;
-                                border-color: root.tool == Tool.redact ? #d00000 : #2563eb;
-                                background: root.tool == Tool.redact ? #ff000030 : #2563eb20;
+                                border-color: root.tool == Tool.redact ? #1a1a1a : Theme.highlight;
+                                background: root.tool == Tool.redact ? #333333b0 : Theme.highlight.with-alpha(0.15);
                             }
                         }
                         for m in root.marks: Rectangle {
@@ -510,9 +661,20 @@ export component MainWindow inherits Window {
                             y: m.y;
                             width: m.width;
                             height: m.height;
-                            background: m.kind == 0 ? #2563eb55 : m.kind == 1 ? #facc1570 : m.kind == 2 ? #f97316a0 : m.kind == 3 ? #ff000030 : #2563eb18;
-                            border-width: m.kind == 3 || m.kind == 4 ? 2px : 0px;
-                            border-color: m.kind == 3 ? #e00000 : #2563eb;
+                            background: m.kind == 0 ? Theme.highlight.with-alpha(0.4) : m.kind == 1 ? #facc1570 : m.kind == 2 ? #f97316a0 : m.kind == 3 ? #333333e6 : m.kind == 5 ? Theme.highlight.with-alpha(0.1) : #2563eb18;
+                            border-width: m.kind == 3 || m.kind == 4 || m.kind == 5 ? 2px : 0px;
+                            border-color: m.kind == 3 ? #1a1a1a : m.kind == 5 ? Theme.highlight : #2563eb;
+                            // A redaction mark: an X over the gray box.
+                            if m.kind == 3: Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                fit: fill;
+                                commands: "M 0 0 L 100 100 M 100 0 L 0 100";
+                                stroke: #a0a0a0;
+                                stroke-width: 1.5px;
+                            }
                         }
                     }
                     if !root.doc-loaded: VerticalBox {
@@ -590,6 +752,7 @@ export component MainWindow inherits Window {
         size <=> root.add-text-size;
         text-color <=> root.add-text-color;
         error: root.add-text-error;
+        editing: root.add-text-editing;
         edit-op: root.edit-op;
         edit-serial: root.edit-serial;
         ok => { root.add-text-ok(); }
@@ -654,7 +817,15 @@ export component MainWindow inherits Window {
         remove-images <=> root.redact-remove-images;
         keep-metadata <=> root.redact-keep-metadata;
         ok => { root.redact-ok(); }
-        cancel => { root.show-redact-dialog = false; keys.focus(); }
+        cancel => { root.redact-cancel(); keys.focus(); }
+    }
+    if root.show-go-to-page: GoToPageDialog {
+        page-count: root.page-count;
+        page <=> root.go-to-page-text;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        go(n) => { root.show-go-to-page = false; root.go-to-page(n); keys.focus(); }
+        cancel => { root.show-go-to-page = false; keys.focus(); }
     }
     if root.show-password: PasswordDialog {
         file-name: root.password-file;
@@ -704,11 +875,22 @@ export component MainWindow inherits Window {
     if root.show-settings: SettingsDialog {
         theme-index <=> root.settings-theme-index;
         font-index <=> root.settings-font-index;
-        theme-changed(i) => { root.theme-dark = i == 1; }
+        theme-changed(i) => { root.theme-dark = i == 1; root.hl-refresh(); }
         font-size-changed(i) => { root.font-size-changed(i); }
         save => { root.settings-save(); }
         cancel => { root.settings-cancel(); }
         card-width: 480px;
+        HlCell {
+            label: "Highlight (" + (root.theme-dark ? "Dark" : "Light") + " theme)";
+            hex: root.hl-hex;
+            swatch: root.hl-color;
+            placeholder: "System";
+            presets: root.hl-presets;
+            edit-op: root.edit-op;
+            edit-serial: root.edit-serial;
+            hex-edited(t) => { root.hl-edited(t); }
+            picked(h) => { root.hl-edited(h); }
+        }
         Text { text: "AI service (optional)"; color: Theme.text; font-weight: 700; }
         Text { text: "Used only when you choose an AI option. The page text or images you choose are sent to this service."; color: Theme.muted-text; wrap: word-wrap; }
         HorizontalBox {

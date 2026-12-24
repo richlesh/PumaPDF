@@ -16,6 +16,7 @@ pub mod document;
 pub mod engine;
 pub mod forms;
 pub mod markdown;
+pub mod objects;
 pub mod pages;
 pub mod print;
 pub mod signatures;
@@ -27,6 +28,7 @@ pub mod view;
 
 pub use document::Document;
 pub use forms::{FieldKind, FieldValue, FormField};
+pub use objects::{MovableItem, TextInfo};
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
 pub use stamp::TextStyle;
 pub use tables::Table;

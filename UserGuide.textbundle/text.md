@@ -32,6 +32,8 @@ PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows.
 
 When you launch PumaPDF, it shows an empty window with an **Open…** button. Click it, or choose **File > Open…** (**Cmd+O** on macOS, **Ctrl+O** on Windows and Linux), and pick a PDF. The document opens at **Fit Width**, so the widest page fills the window.
 
+Each PDF has its own window, with its own pages, tools, marks and undo history. **Open…** uses the current window when it is empty and opens a new window otherwise; you can pick several files at once. **File > New Window** (**Ctrl/Cmd+N**) opens an empty window. **Close** (**Ctrl/Cmd+W**) closes the window, or, in the last window, just the document. Settings are shared by all windows.
+
 You can also open a PDF from the command line:
 
 ```bash
@@ -48,7 +50,7 @@ pumapdf-gui ~/Documents/report.pdf
 
 | Control | What it does |
 |---------|--------------|
-| **Open…** | Opens a PDF. If the open document has unsaved changes, PumaPDF asks first. |
+| **Open…** | Opens one or more PDFs, each in its own window (the current window is used when it is empty). |
 | **Save** | Saves the open document. It is active only when there are unsaved changes. |
 | **◀** and **▶** | Go to the previous and next page. |
 | **Page N of M** | The current page, which is the page at the top part of the view. |
@@ -94,11 +96,12 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | Menu | Items |
 |------|-------|
 | **PumaPDF** (macOS) | About PumaPDF, Settings… (**Cmd+,**), Quit |
-| **File** | Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
-| **Edit** | Cut, Copy, Paste and Select All. **Copy** copies the selected page text when no dialog is open. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
+| **File** | New Window (**Ctrl/Cmd+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as PNG… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
+| **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
 | **Pages** | Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
-| **Tools** | Select Text (**Ctrl/Cmd+1**), Add Text (**Ctrl/Cmd+2**), Signatures… (**Ctrl/Cmd+3**), Fill Form…, Redact (**Ctrl/Cmd+4**), Mark Selection for Redaction, Mark All Search Results for Redaction, Clear Redaction Marks, Apply Redactions…, and the AI tools for a selected region |
+| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Mark Selection for Redaction, Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
 | **View** | Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
+| **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
 
 ---
@@ -213,13 +216,14 @@ A PDF without fields can still be filled in with [Adding Text](#adding-text).
 Redaction removes information for good: PumaPDF deletes the text, the image pixels and the drawings under each marked area from the file and draws a black bar in its place. A black box drawn over text in another program usually leaves the text in the file, where it can be copied out; PumaPDF's redaction does not.
 
 1. Mark what to remove, in any mix of these ways:
-   - Choose **Redact** and drag a box over each area. Click a red box to remove it.
+   - Choose **Redact Area** (the gray box with an X) and drag a box over each area. Each mark is a dark gray box with an X; what is under it stays faintly visible so you can check the placement. Click a box to remove it.
+   - Choose **Redact Text Lines** (the black bars) and drag along the text, as with **I-Beam**: each line you drag over gets a bar that covers just its text. Click a bar to remove it.
    - Select text with **Select**, then choose **Tools > Mark Selection for Redaction**.
    - Find text (for example a name or an account number) and click **Mark All for Redaction** in the find bar. Every match in the document is marked.
-2. The red bar above the pages shows how many areas are marked. Nothing has been removed yet.
-3. Click **Apply Redactions…**, check the options, and click **Redact and Save As…** to choose a new file name. The original file is not changed.
+2. The red bar above the pages shows how many areas are marked. Nothing has been removed yet: placing, removing and clearing marks can be undone and redone with **Edit > Undo** and **Redo**, and the marks stay when you switch to another tool.
+3. Save with **File > Save** or **Save As…**. PumaPDF warns that saving applies the redactions; click **Apply and Save** to go ahead, or **Cancel**. To keep the original file unchanged, use **Save As…** with a new name. After the save the redactions cannot be undone, and the undo history starts over.
 
-PumaPDF then checks the new file: it reopens it and fails, without saving, if any text you searched for can still be found, if any character remains inside a marked area, or if an area is not black. It also removes the document information, embedded files, scripts, and any bookmarks, comments or form values that repeat the redacted text, unless you tick **Keep the document information**. After a successful redaction the new file is open.
+Before the file is written, PumaPDF checks the result and fails, without saving, if any text you searched for can still be found, if any character remains inside a marked area, or if an area is not black. It also removes the document information, embedded files, scripts, and any bookmarks, comments or form values that repeat the redacted text, unless you tick **Keep the document information**. After a successful save the redacted document is shown.
 
 Options:
 

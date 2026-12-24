@@ -17,7 +17,7 @@ anyhow.workspace = true
 image.workspace = true
 serde.workspace = true
 rfd.workspace = true
-slint = { version = "1.18", features = ["raw-window-handle-06"] }
+slint = { version = "1.18", features = ["raw-window-handle-06", "unstable-winit-030"] }
 pumapdf-core.workspace = true
 pumapdf-redact.workspace = true
 pumapdf-ai.workspace = true

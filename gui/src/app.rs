@@ -33,8 +33,8 @@ const MAX_BITMAP_SIDE: f32 = 12_000.0;
 /// What to do once the user has dealt with unsaved changes.
 #[derive(Clone, Debug)]
 enum After {
-    Open,
     OpenPath(PathBuf),
+    CloseWindow,
     Close,
     Quit,
 }
@@ -79,9 +79,196 @@ pub struct Ctl {
     password: Option<String>,
     /// A protected file waiting for its password.
     password_path: Option<PathBuf>,
+    /// Highlight colors changed in the open Settings dialog, not yet saved.
+    hl_pending: Option<kit::highlight::UserHighlight>,
+    /// The document after each edit, for Undo and Redo.
+    history: Vec<Snap>,
+    /// The entry of `history` that is on screen.
+    hpos: usize,
+    /// The entry that matches the file on disk.
+    saved_at: Option<usize>,
+    /// Set while one user action edits several pages, so it is one undo step.
+    hold_history: bool,
+    /// A save waiting on the redaction warning: where to, and what next.
+    redact_save: Option<(PathBuf, Option<After>)>,
+    /// What to do once a redacting save has finished.
+    after_redact: Option<After>,
 }
 
+/// One undo step: the PDF and the redaction marks not yet applied. Steps
+/// that only change marks share the PDF bytes of the step before.
+struct Snap {
+    pdf: Rc<Vec<u8>>,
+    marks: Vec<(usize, pumapdf_core::Rect)>,
+    texts: Vec<String>,
+}
+
+/// Undo steps kept.
+const MAX_HISTORY: usize = 20;
+
 type Shared = Rc<RefCell<Ctl>>;
+
+// ---- Windows ----
+//
+// Each window shows one document and has its own controller. They share the
+// settings: a change in one is copied to the others (`share_settings`).
+
+thread_local! {
+    /// The titles for the Window menu, one model shared by all windows.
+    static WINDOW_NAMES: Rc<VecModel<SharedString>> = Rc::new(VecModel::default());
+    /// The open windows. Holding the window keeps it alive.
+    static WINDOWS: RefCell<Vec<(MainWindow, Shared)>> = const { RefCell::new(Vec::new()) };
+    /// The window the user last used, for the macOS app menu.
+    static ACTIVE: RefCell<std::rc::Weak<RefCell<Ctl>>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+fn windows() -> Vec<Shared> {
+    WINDOWS.with(|w| w.borrow().iter().map(|(_, c)| c.clone()).collect())
+}
+
+/// Rebuild the Window menu of every window: the titles, and which is which.
+fn refresh_window_menus() {
+    WINDOWS.with(|ws| {
+        let ws = ws.borrow();
+        let names: Vec<SharedString> = ws
+            .iter()
+            .map(|(w, _)| {
+                let t = w.get_doc_title();
+                if t.is_empty() {
+                    "Untitled".into()
+                } else if w.get_dirty() {
+                    format!("{t} — Edited").into()
+                } else {
+                    t
+                }
+            })
+            .collect();
+        WINDOW_NAMES.with(|m| {
+            if m.iter().ne(names.iter().cloned()) {
+                m.set_vec(names);
+            }
+        });
+        for (i, (w, _)) in ws.iter().enumerate() {
+            w.set_window_index(i as i32);
+        }
+    });
+}
+
+/// Bring a window to the front and give it the keyboard.
+fn raise(w: &MainWindow) {
+    let _ = w.show();
+    use slint::winit_030::WinitWindowAccessor;
+    w.window().with_winit_window(|ww| ww.focus_window());
+}
+
+/// The Window menu's commands for the window `c`.
+fn window_command(c: &Shared, command: i32) {
+    let w = c.borrow().window();
+    match command {
+        0 => w.window().set_minimized(true),
+        1 => {
+            let max = w.window().is_maximized();
+            w.window().set_maximized(!max);
+        }
+        2 | 3 => {
+            let all = windows();
+            if let Some(i) = all.iter().position(|o| Rc::ptr_eq(o, c)) {
+                let n = all.len();
+                let next = if command == 2 {
+                    (i + 1) % n
+                } else {
+                    (i + n - 1) % n
+                };
+                choose_window(next);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Bring window number `i` (as listed in the Window menu) to the front.
+fn choose_window(i: usize) {
+    let Some(c) = windows().get(i).cloned() else {
+        return;
+    };
+    let w = c.borrow().window();
+    if w.window().is_minimized() {
+        w.window().set_minimized(false);
+    }
+    raise(&w);
+    set_active(&c);
+}
+
+fn set_active(c: &Shared) {
+    ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(c));
+}
+
+fn active() -> Option<Shared> {
+    ACTIVE
+        .with(|a| a.borrow().upgrade())
+        .or_else(|| windows().into_iter().next())
+}
+
+/// Open a new, empty window, a little below and right of the active one.
+fn new_window() -> Option<Shared> {
+    let from = active();
+    let settings = from
+        .as_ref()
+        .and_then(|c| c.try_borrow().ok().map(|c| c.settings.clone()))
+        .unwrap_or_else(Settings::load);
+    let (w, c) = build(settings).ok()?;
+    if let Some(from) = from.as_ref().and_then(|c| c.try_borrow().ok()) {
+        let fw = from.window();
+        let p = fw.window().position();
+        let s = fw.window().size();
+        w.window().set_size(s);
+        w.window()
+            .set_position(slint::PhysicalPosition::new(p.x + 30, p.y + 30));
+    }
+    w.show().ok()?;
+    WINDOWS.with(|ws| ws.borrow_mut().push((w, c.clone())));
+    set_active(&c);
+    refresh_window_menus();
+    Some(c)
+}
+
+/// Close `c`'s window. The last window quits the app.
+fn close_window(c: &Shared) {
+    let w = c.borrow().window();
+    let _ = w.hide();
+    WINDOWS.with(|ws| ws.borrow_mut().retain(|(_, o)| !Rc::ptr_eq(o, c)));
+    refresh_window_menus();
+    if windows().is_empty() {
+        #[cfg(not(test))]
+        let _ = c.borrow().settings.save();
+        let _ = slint::quit_event_loop();
+    }
+}
+
+/// Quit: ask about each window with unsaved changes in turn.
+fn quit_all() {
+    for c in windows() {
+        if ask_unsaved(&c, After::Quit) {
+            // Bring the window that asks to the front.
+            raise(&c.borrow().window());
+            return;
+        }
+    }
+    #[cfg(not(test))]
+    if let Some(c) = active() {
+        let _ = c.borrow().settings.save();
+    }
+    let _ = slint::quit_event_loop();
+}
+
+/// Open `path` in `c` when it shows no document, else in a new window.
+fn open_somewhere(c: &Shared, path: PathBuf) {
+    if c.borrow().doc.is_none() {
+        open_path(c, path);
+    } else if let Some(n) = new_window() {
+        open_path(&n, path);
+    }
+}
 
 impl Ctl {
     fn window(&self) -> MainWindow {
@@ -113,6 +300,26 @@ impl Ctl {
         if let Some(dir) = path.parent() {
             self.settings.last_dir = dir.to_string_lossy().into_owned();
         }
+        self.share_settings();
+    }
+
+    /// Copy this window's settings to the other windows, and show any
+    /// change of theme, font size, highlight or license there.
+    pub(super) fn share_settings(&self) {
+        for other in windows() {
+            if std::ptr::eq(other.as_ptr(), self) {
+                continue;
+            }
+            let Ok(mut o) = other.try_borrow_mut() else {
+                continue;
+            };
+            o.settings = self.settings.clone();
+            let w = o.window();
+            if !w.get_show_settings() {
+                apply_appearance(&w, &o.settings);
+            }
+            w.set_licensed(o.settings.is_licensed());
+        }
     }
 
     fn page_count(&self) -> usize {
@@ -140,6 +347,7 @@ impl Ctl {
         });
         w.set_dirty(self.dirty);
         w.set_page_count(self.page_count() as i32);
+        refresh_window_menus();
     }
 
     /// Physical pixels per point for page bitmaps at the current zoom.
@@ -154,6 +362,11 @@ impl Ctl {
         self.path = path;
         self.password = None;
         self.dirty = false;
+        self.history.clear();
+        self.hpos = 0;
+        self.saved_at = None;
+        self.snapshot();
+        self.saved_at = Some(self.hpos);
         self.selection.clear();
         self.anchor = 0;
         self.current = 0;
@@ -162,6 +375,96 @@ impl Ctl {
         self.window().set_scroll_y(0.0);
         self.window().set_thumbs_scroll_y(0.0);
         self.refresh_view();
+    }
+
+    /// Record the document as it is now as a new undo step.
+    pub(super) fn snapshot(&mut self) {
+        if self.hold_history {
+            return;
+        }
+        let Some(doc) = self.doc.clone() else {
+            self.history.clear();
+            self.sync_history_flags();
+            return;
+        };
+        let Ok(bytes) = doc.lock().unwrap().to_bytes() else {
+            return;
+        };
+        self.push_snap(Rc::new(bytes));
+    }
+
+    /// Record a change to the redaction marks as a new undo step.
+    pub(super) fn snapshot_marks(&mut self) {
+        if self.doc.is_none() {
+            return;
+        }
+        let Some(pdf) = self.history.get(self.hpos).map(|s| s.pdf.clone()) else {
+            return self.snapshot();
+        };
+        self.push_snap(pdf);
+        self.dirty = self.saved_at != Some(self.hpos);
+        self.update_title();
+    }
+
+    fn push_snap(&mut self, pdf: Rc<Vec<u8>>) {
+        let keep = if self.history.is_empty() {
+            0
+        } else {
+            self.hpos + 1
+        };
+        self.history.truncate(keep);
+        if self.saved_at.is_some_and(|s| s >= keep) {
+            self.saved_at = None;
+        }
+        self.history.push(Snap {
+            pdf,
+            marks: self.tools.redact_marks.clone(),
+            texts: self.tools.redact_texts.clone(),
+        });
+        if self.history.len() > MAX_HISTORY {
+            self.history.remove(0);
+            self.saved_at = self.saved_at.and_then(|s| s.checked_sub(1));
+        }
+        self.hpos = self.history.len() - 1;
+        self.sync_history_flags();
+    }
+
+    fn sync_history_flags(&self) {
+        let w = self.window();
+        w.set_can_undo(self.doc.is_some() && self.hpos > 0);
+        w.set_can_redo(self.doc.is_some() && self.hpos + 1 < self.history.len());
+    }
+
+    /// Move `delta` steps through the history (-1 undoes, 1 redoes).
+    fn step_history(&mut self, delta: isize) {
+        let Some(to) = self.hpos.checked_add_signed(delta) else {
+            return;
+        };
+        if to >= self.history.len() || self.doc.is_none() {
+            return;
+        }
+        let same_pdf = Rc::ptr_eq(&self.history[to].pdf, &self.history[self.hpos].pdf);
+        if !same_pdf {
+            match Document::from_bytes(self.history[to].pdf.to_vec(), None) {
+                Ok(doc) => self.doc = Some(Arc::new(Mutex::new(doc))),
+                Err(e) => return self.show_message("Could not undo", &e.to_string()),
+            }
+        }
+        self.hpos = to;
+        self.dirty = self.saved_at != Some(to);
+        if !same_pdf {
+            self.selection.clear();
+            self.tools_reset();
+            self.reload_pages();
+            self.go_to_page(self.current.min(self.page_count().saturating_sub(1)));
+        }
+        self.tools.redact_marks = self.history[to].marks.clone();
+        self.tools.redact_texts = self.history[to].texts.clone();
+        self.sync_tool_flags();
+        self.rebuild_marks();
+        self.sync_history_flags();
+        self.update_title();
+        self.set_status(if delta < 0 { "Undone" } else { "Redone" });
     }
 
     /// Re-read page sizes after the document changed, and rebuild the page
@@ -431,7 +734,21 @@ impl Ctl {
         self.dirty = true;
         let first = list.iter().copied().min().unwrap_or(0);
         self.selection.clear();
+        // Redaction marks stay on the pages that are left.
+        let removed: BTreeSet<usize> = list.iter().copied().collect();
+        let marks: Vec<_> = self
+            .tools
+            .redact_marks
+            .iter()
+            .filter(|(p, _)| !removed.contains(p))
+            .map(|(p, r)| (p - removed.range(..*p).count(), *r))
+            .collect();
+        let texts = std::mem::take(&mut self.tools.redact_texts);
         self.tools_reset();
+        self.tools.redact_marks = marks;
+        self.tools.redact_texts = texts;
+        self.snapshot();
+        self.sync_tool_flags();
         self.reload_pages();
         self.go_to_page(first.min(self.page_count().saturating_sub(1)));
         self.set_status(&format!(
@@ -464,6 +781,7 @@ impl Ctl {
                 self.remember_dir(&path);
                 self.path = Some(path);
                 self.dirty = false;
+                self.saved_at = Some(self.hpos);
                 self.update_title();
                 self.set_status(&format!("Saved {}", self.file_name()));
                 true
@@ -476,8 +794,8 @@ impl Ctl {
     }
 }
 
-fn pdf_dialog(start: Option<PathBuf>) -> rfd::FileDialog {
-    let d = rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]);
+fn pdf_dialog(start: Option<PathBuf>) -> rfd::AsyncFileDialog {
+    let d = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf", "PDF"]);
     match start {
         Some(dir) => d.set_directory(dir),
         None => d,
@@ -485,17 +803,24 @@ fn pdf_dialog(start: Option<PathBuf>) -> rfd::FileDialog {
 }
 
 // ---- Actions that may show a native dialog -------------------------------
-// Native dialogs run a nested event loop, so these never hold the controller
-// borrowed while one is open.
+// Dialogs are asynchronous: a blocking native dialog run from inside a Slint
+// callback starts a nested event loop and winit aborts the process on macOS.
+// So each action spawns a task on the Slint event loop and continues when the
+// user answers, and never holds the controller borrowed while a dialog is open.
 
+/// Choose PDFs to open. The first goes into this window when it is empty;
+/// the others (or all, when it shows a document) each get a new window.
 fn open_with_dialog(c: &Shared) {
-    if ask_unsaved(c, After::Open) {
-        return;
-    }
     let start = c.borrow().start_dir();
-    if let Some(path) = pdf_dialog(start).pick_file() {
-        open_path(c, path);
-    }
+    let c = c.clone();
+    let _ = slint::spawn_local(async move {
+        let Some(files) = pdf_dialog(start).pick_files().await else {
+            return;
+        };
+        for file in files {
+            open_somewhere(&c, file.path().to_path_buf());
+        }
+    });
 }
 
 pub fn open_path(c: &Shared, path: PathBuf) {
@@ -512,6 +837,7 @@ pub fn open_path(c: &Shared, path: PathBuf) {
             if ctl.settings.register_use(NAG_EVERY) {
                 ctl.window().set_show_splash(true);
             }
+            ctl.share_settings();
         }
         Err(e) if is_password_error(&e) => {
             let w = ctl.window();
@@ -588,35 +914,57 @@ fn ask_unsaved(c: &Shared, after: After) -> bool {
 
 fn continue_after(c: &Shared, after: After) {
     match after {
-        After::Open => open_with_dialog(c),
         After::OpenPath(p) => open_path(c, p),
         After::Close => c.borrow_mut().load(None, None),
-        After::Quit => {
-            let _ = slint::quit_event_loop();
-        }
+        After::CloseWindow => close_window(c),
+        After::Quit => quit_all(),
     }
 }
 
-fn save(c: &Shared) -> bool {
+/// Save to the document's own path, or ask for one. When the save succeeds,
+/// do `after` (the action that was waiting on unsaved changes).
+fn save(c: &Shared, after: Option<After>) {
     let path = c.borrow().path.clone();
     match path {
-        Some(p) => c.borrow_mut().save_to(p),
-        None => save_as(c),
+        Some(p) => save_to_path(c, p, after),
+        None => save_as(c, after),
     }
 }
 
-fn save_as(c: &Shared) -> bool {
+/// Save to `path`. With redaction marks, warn first: saving applies them.
+fn save_to_path(c: &Shared, path: PathBuf, after: Option<After>) {
+    {
+        let mut ctl = c.borrow_mut();
+        if !ctl.tools.redact_marks.is_empty() {
+            ctl.redact_save = Some((path, after));
+            ctl.window().set_show_redact_dialog(true);
+            return;
+        }
+    }
+    let ok = c.borrow_mut().save_to(path);
+    finish_save(c, ok, after);
+}
+
+fn finish_save(c: &Shared, ok: bool, after: Option<After>) {
+    if let (true, Some(after)) = (ok, after) {
+        continue_after(c, after);
+    }
+}
+
+fn save_as(c: &Shared, after: Option<After>) {
     let (start, name) = {
         let ctl = c.borrow();
         if ctl.doc.is_none() {
-            return false;
+            return;
         }
         (ctl.start_dir(), ctl.file_name())
     };
-    match pdf_dialog(start).set_file_name(name).save_file() {
-        Some(path) => c.borrow_mut().save_to(path),
-        None => false,
-    }
+    let c = c.clone();
+    let _ = slint::spawn_local(async move {
+        if let Some(file) = pdf_dialog(start).set_file_name(name).save_file().await {
+            save_to_path(&c, file.path().to_path_buf(), after);
+        }
+    });
 }
 
 fn show_range_dialog(c: &Shared, op: RangeOp) {
@@ -658,27 +1006,32 @@ fn range_ok(c: &Shared) {
             let start = {
                 let mut ctl = c.borrow_mut();
                 ctl.settings.png_dpi = dpi;
+                ctl.share_settings();
                 ctl.path
                     .as_ref()
                     .and_then(|p| p.parent().map(Path::to_path_buf))
             };
-            let mut dialog = rfd::FileDialog::new().set_title("Export PNG files to folder");
+            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export PNG files to folder");
             if let Some(dir) = start {
                 dialog = dialog.set_directory(dir);
             }
-            let Some(dir) = dialog.pick_folder() else {
-                return;
-            };
-            let ctl = c.borrow();
-            let stem = ctl.stem();
-            ctl.run_task("Exporting PNG files…", move |doc| {
-                let files = doc.export_png(&list, dpi as f32, &dir, &stem)?;
-                Ok(format!(
-                    "Exported {} PNG file{} to {}",
-                    files.len(),
-                    plural(files.len()),
-                    dir.display()
-                ))
+            let c = c.clone();
+            let _ = slint::spawn_local(async move {
+                let Some(dir) = dialog.pick_folder().await else {
+                    return;
+                };
+                let dir = dir.path().to_path_buf();
+                let ctl = c.borrow();
+                let stem = ctl.stem();
+                ctl.run_task("Exporting PNG files…", move |doc| {
+                    let files = doc.export_png(&list, dpi as f32, &dir, &stem)?;
+                    Ok(format!(
+                        "Exported {} PNG file{} to {}",
+                        files.len(),
+                        plural(files.len()),
+                        dir.display()
+                    ))
+                });
             });
         }
         RangeOp::Remove => {
@@ -707,17 +1060,21 @@ fn range_ok(c: &Shared) {
                     ),
                 )
             };
-            let Some(path) = pdf_dialog(start).set_file_name(name).save_file() else {
-                return;
-            };
-            c.borrow().run_task("Extracting pages…", move |doc| {
-                doc.extract_pages(&list)?.save(&path)?;
-                Ok(format!(
-                    "Saved {} page{} to {}",
-                    list.len(),
-                    plural(list.len()),
-                    path.display()
-                ))
+            let c = c.clone();
+            let _ = slint::spawn_local(async move {
+                let Some(file) = pdf_dialog(start).set_file_name(name).save_file().await else {
+                    return;
+                };
+                let path = file.path().to_path_buf();
+                c.borrow().run_task("Extracting pages…", move |doc| {
+                    doc.extract_pages(&list)?.save(&path)?;
+                    Ok(format!(
+                        "Saved {} page{} to {}",
+                        list.len(),
+                        plural(list.len()),
+                        path.display()
+                    ))
+                });
             });
         }
         RangeOp::None => {}
@@ -751,23 +1108,27 @@ fn split_ok(c: &Shared) {
         .path
         .as_ref()
         .and_then(|p| p.parent().map(Path::to_path_buf));
-    let mut dialog = rfd::FileDialog::new().set_title("Save the parts to folder");
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save the parts to folder");
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
-    let Some(dir) = dialog.pick_folder() else {
-        return;
-    };
-    let ctl = c.borrow();
-    let stem = ctl.stem();
-    ctl.run_task("Splitting…", move |doc| {
-        let files = doc.split(&groups, &dir, &stem)?;
-        Ok(format!(
-            "Wrote {} file{} to {}",
-            files.len(),
-            plural(files.len()),
-            dir.display()
-        ))
+    let c = c.clone();
+    let _ = slint::spawn_local(async move {
+        let Some(dir) = dialog.pick_folder().await else {
+            return;
+        };
+        let dir = dir.path().to_path_buf();
+        let ctl = c.borrow();
+        let stem = ctl.stem();
+        ctl.run_task("Splitting…", move |doc| {
+            let files = doc.split(&groups, &dir, &stem)?;
+            Ok(format!(
+                "Wrote {} file{} to {}",
+                files.len(),
+                plural(files.len()),
+                dir.display()
+            ))
+        });
     });
 }
 
@@ -780,21 +1141,36 @@ fn plural(n: usize) -> &'static str {
 }
 
 /// Runs on a timer: hands rendered pages and task results to the UI.
-fn tick(c: &Shared) {
+/// Runs on a timer for all windows.
+fn tick_all() {
     #[cfg(target_os = "macos")]
     {
         crate::macos_menu::enforce_app_menu();
-        if crate::macos_menu::take_about_requested() {
-            if let Some(w) = c.try_borrow().ok().and_then(|ctl| ctl.w.upgrade()) {
-                w.set_show_about(true);
-            }
+        // Cmd+Q: ask about unsaved documents first.
+        if crate::macos_menu::take_quit_requested() {
+            quit_all();
         }
-        if crate::macos_menu::take_settings_requested() {
-            if let Ok(ctl) = c.try_borrow() {
-                open_settings(&ctl);
+        let about = crate::macos_menu::take_about_requested();
+        let settings = crate::macos_menu::take_settings_requested();
+        if about || settings {
+            if let Some(c) = active() {
+                if let Ok(ctl) = c.try_borrow() {
+                    if about {
+                        ctl.window().set_show_about(true);
+                    }
+                    if settings {
+                        open_settings(&ctl);
+                    }
+                }
             }
         }
     }
+    for c in windows() {
+        tick(&c);
+    }
+}
+
+fn tick(c: &Shared) {
     // A native dialog may be open with the controller borrowed.
     let Ok(mut ctl) = c.try_borrow_mut() else {
         return;
@@ -811,10 +1187,20 @@ fn tick(c: &Shared) {
         match msg {
             TaskMsg::Done(m) => ctl.set_status(&m),
             TaskMsg::Failed(m) => {
+                ctl.after_redact = None;
                 ctl.set_status("");
                 ctl.show_message("The operation failed", &m);
             }
-            TaskMsg::Redacted(path, bytes) => ctl.redacted(path, bytes),
+            TaskMsg::Redacted(path, bytes) => {
+                if ctl.redacted(path, bytes) {
+                    if let Some(after) = ctl.after_redact.take() {
+                        drop(ctl);
+                        continue_after(c, after);
+                        return;
+                    }
+                }
+                ctl.after_redact = None;
+            }
             TaskMsg::Result(title, text) => {
                 ctl.set_status("");
                 let w = ctl.window();
@@ -836,8 +1222,25 @@ fn open_settings(ctl: &Ctl) {
 
 fn apply_appearance(w: &MainWindow, settings: &Settings) {
     w.set_theme_dark(settings.theme_is_dark());
+    apply_highlight(w, &settings.highlight, settings.theme_is_dark());
     let px = settings.font_size_px(kit::sys_colors::system_font_size());
     w.set_base_font_size(px);
+}
+
+/// Use the user's Highlight color for the theme, or the OS one when blank.
+fn apply_highlight(w: &MainWindow, h: &kit::highlight::UserHighlight, dark: bool) {
+    let theme = w.global::<Theme>();
+    let col = |[r, g, b]: kit::highlight::Rgb| slint::Color::from_rgb_u8(r, g, b);
+    match h.color(dark) {
+        Some(rgb) => {
+            theme.set_user_highlight(col(rgb).into());
+            theme.set_user_highlight_text(col(kit::highlight::contrast_color(rgb)).into());
+            theme.set_has_user_highlight(true);
+        }
+        None => theme.set_has_user_highlight(false),
+    }
+    w.set_hl_hex(h.hex(dark).into());
+    w.set_hl_color(col(h.color(dark).unwrap_or([128, 128, 128])));
 }
 
 /// Push the OS selection and accent colors into the kit's Theme.
@@ -874,6 +1277,17 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         w.set_app_icon(icon);
     }
     apply_system_colors(&w);
+    let presets: Vec<Swatch> = kit::highlight::PRESETS
+        .iter()
+        .map(|h| {
+            let [r, g, b] = kit::highlight::parse_hex(h).unwrap_or([128, 128, 128]);
+            Swatch {
+                color: slint::Color::from_rgb_u8(r, g, b),
+                hex: (*h).into(),
+            }
+        })
+        .collect();
+    w.set_hl_presets(slint::ModelRc::new(VecModel::from(presets)));
     apply_appearance(&w, &settings);
     w.set_licensed(settings.is_licensed());
     w.set_settings_theme_index(if settings.theme_is_dark() { 1 } else { 0 });
@@ -909,8 +1323,17 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         transforms: Vec::new(),
         password: None,
         password_path: None,
+        hl_pending: None,
+        history: Vec::new(),
+        hpos: 0,
+        saved_at: None,
+        hold_history: false,
+        redact_save: None,
+        after_redact: None,
     }));
     w.set_marks(c.borrow().tools.marks.clone().into());
+    w.set_can_paste_object(tools::has_object_clip());
+    w.set_window_names(WINDOW_NAMES.with(|m| m.clone()).into());
     c.borrow().show_ai_settings();
     c.borrow().sync_tool_flags();
     c.borrow().update_title();
@@ -924,27 +1347,35 @@ fn wire(w: &MainWindow, c: &Shared) {
             let c = c.clone();
             w.$setter(move |$($arg),*| {
                 let $ctl = &c;
+                set_active($ctl);
                 $body
             });
         }};
     }
     on!(on_open_file, |c| open_with_dialog(c));
-    on!(on_save, |c| {
-        save(c);
-    });
-    on!(on_save_as, |c| {
-        save_as(c);
-    });
+    on!(on_save, |c| save(c, None));
+    on!(on_save_as, |c| save_as(c, None));
+    // Close shuts the window, unless it is the only one: then it closes the
+    // document and keeps the window.
     on!(on_close_doc, |c| {
-        if !ask_unsaved(c, After::Close) {
-            c.borrow_mut().load(None, None);
+        let last = windows().len() <= 1;
+        let after = || {
+            if last {
+                After::Close
+            } else {
+                After::CloseWindow
+            }
+        };
+        if !ask_unsaved(c, after()) {
+            continue_after(c, after());
         }
     });
-    on!(on_quit, |c| {
-        if !ask_unsaved(c, After::Quit) {
-            let _ = slint::quit_event_loop();
-        }
+    on!(on_window_command, |c, command| window_command(c, command));
+    on!(on_window_chosen, |_c, i| choose_window(i.max(0) as usize));
+    on!(on_new_window, |_c| {
+        new_window();
     });
+    on!(on_quit, |_c| quit_all());
     on!(on_zoom_in, |c| {
         let z = layout::zoom_in(c.borrow().zoom);
         c.borrow_mut().set_zoom(z, false);
@@ -984,11 +1415,8 @@ fn wire(w: &MainWindow, c: &Shared) {
     on!(on_split_ok, |c| split_ok(c));
     on!(on_unsaved_save, |c| {
         c.borrow().window().set_show_unsaved(false);
-        if save(c) {
-            if let Some(after) = c.borrow_mut().after_unsaved.take() {
-                continue_after(c, after);
-            }
-        }
+        let after = c.borrow_mut().after_unsaved.take();
+        save(c, after);
     });
     on!(on_unsaved_discard, |c| {
         c.borrow().window().set_show_unsaved(false);
@@ -1026,6 +1454,7 @@ fn wire(w: &MainWindow, c: &Shared) {
         ctl.settings.license_key = kit::license::normalize_key(&w.get_license_key());
         let _ = ctl.settings.save();
         w.set_licensed(ctl.settings.is_licensed());
+        ctl.share_settings();
         w.set_show_license(false);
     });
     on!(on_settings_save, |c| {
@@ -1039,11 +1468,16 @@ fn wire(w: &MainWindow, c: &Shared) {
         .into();
         ctl.settings.font_size = Settings::font_size_from_index(w.get_settings_font_index());
         ctl.read_ai_settings();
+        if let Some(h) = ctl.hl_pending.take() {
+            ctl.settings.highlight = h;
+        }
         let _ = ctl.settings.save();
         apply_appearance(&w, &ctl.settings);
+        ctl.share_settings();
         w.set_show_settings(false);
     });
     on!(on_settings_cancel, |c| {
+        c.borrow_mut().hl_pending = None;
         let ctl = c.borrow();
         let w = ctl.window();
         apply_appearance(&w, &ctl.settings);
@@ -1051,6 +1485,26 @@ fn wire(w: &MainWindow, c: &Shared) {
         w.set_settings_font_index(ctl.settings.font_size_index());
         ctl.show_ai_settings();
         w.set_show_settings(false);
+    });
+    on!(on_hl_edited, |c, text| {
+        let mut ctl = c.borrow_mut();
+        let w = ctl.window();
+        let dark = w.get_theme_dark();
+        let mut h = ctl
+            .hl_pending
+            .clone()
+            .unwrap_or_else(|| ctl.settings.highlight.clone());
+        if h.set(dark, text.as_str()) {
+            apply_highlight(&w, &h, dark);
+            ctl.hl_pending = Some(h);
+        }
+    });
+    // The Theme menu in Settings changed: show that theme's Highlight.
+    on!(on_hl_refresh, |c| {
+        let ctl = c.borrow();
+        let w = ctl.window();
+        let h = ctl.hl_pending.as_ref().unwrap_or(&ctl.settings.highlight);
+        apply_highlight(&w, h, w.get_theme_dark());
     });
     on!(on_font_size_changed, |c, index| {
         let ctl = c.borrow();
@@ -1064,11 +1518,10 @@ fn wire(w: &MainWindow, c: &Shared) {
 
     let close_c = c.clone();
     w.window().on_close_requested(move || {
-        if ask_unsaved(&close_c, After::Quit) {
-            slint::CloseRequestResponse::KeepWindowShown
-        } else {
-            slint::CloseRequestResponse::HideWindow
+        if !ask_unsaved(&close_c, After::CloseWindow) {
+            close_window(&close_c);
         }
+        slint::CloseRequestResponse::KeepWindowShown
     });
 }
 
@@ -1079,6 +1532,7 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
             let c = c.clone();
             w.$setter(move |$($arg),*| {
                 let $ctl = &c;
+                set_active($ctl);
                 $body
             });
         }};
@@ -1086,6 +1540,25 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
     on!(on_edit, |c, op| {
         let ctl = c.borrow();
         let w = ctl.window();
+        // In Select Object mode, Cut, Copy and Paste work on added text and
+        // signatures.
+        if !w.get_dialog_open() && w.get_tool() == Tool::Object {
+            let selected = w.get_object_page() >= 0;
+            drop(ctl);
+            let done = match op {
+                1 if selected => {
+                    c.borrow_mut().object_cut();
+                    true
+                }
+                2 if selected => c.borrow().object_copy(),
+                3 => c.borrow_mut().object_paste(),
+                _ => false,
+            };
+            if !done {
+                w.invoke_broadcast_edit(op);
+            }
+            return;
+        }
         if op == 2 && !w.get_dialog_open() && !ctl.tools.selection_text.trim().is_empty() {
             match tools::copy_to_clipboard(&ctl.tools.selection_text) {
                 Ok(()) => ctl.set_status("Copied the selected text"),
@@ -1095,7 +1568,19 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
             w.invoke_broadcast_edit(op);
         }
     });
+    on!(on_undo, |c| c.borrow_mut().step_history(-1));
+    on!(on_redo, |c| c.borrow_mut().step_history(1));
+    on!(on_object_double_click, |c| c.borrow_mut().object_edit());
+    on!(on_object_delete, |c| {
+        c.borrow_mut().object_delete();
+    });
+    on!(on_object_press, |c, page, x, y| c
+        .borrow_mut()
+        .object_press(page.max(0) as usize, x, y));
     on!(on_tool_changed, |c, tool| c.borrow_mut().set_tool(tool));
+    on!(on_page_drag_live, |c, page, x0, y0, x1, y1| c
+        .borrow_mut()
+        .page_drag_live(page.max(0) as usize, x0, y0, x1, y1));
     on!(on_page_drag, |c, page, x0, y0, x1, y1| c
         .borrow_mut()
         .page_drag(page.max(0) as usize, x0, y0, x1, y1));
@@ -1104,25 +1589,19 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
     on!(on_mark_selection, |c| c.borrow_mut().mark_selection());
     on!(on_mark_search_hits, |c| c.borrow_mut().mark_search_hits());
     on!(on_clear_marks, |c| c.borrow_mut().clear_redaction_marks());
-    on!(on_show_redact, |c| {
-        let ctl = c.borrow();
-        if !ctl.tools.redact_marks.is_empty() {
-            ctl.window().set_show_redact_dialog(true);
+    on!(on_redact_ok, |c| {
+        let pending = c.borrow_mut().redact_save.take();
+        c.borrow().window().set_show_redact_dialog(false);
+        if let Some((path, after)) = pending {
+            let mut ctl = c.borrow_mut();
+            ctl.after_redact = after;
+            ctl.apply_redactions(path);
         }
     });
-    on!(on_redact_ok, |c| {
-        let (start, name) = {
-            let ctl = c.borrow();
-            ctl.window().set_show_redact_dialog(false);
-            (ctl.start_dir(), format!("{} redacted.pdf", ctl.stem()))
-        };
-        if let Some(path) = pdf_dialog(start)
-            .set_title("Save the redacted PDF as")
-            .set_file_name(name)
-            .save_file()
-        {
-            c.borrow().apply_redactions(path);
-        }
+    on!(on_redact_cancel, |c| {
+        let mut ctl = c.borrow_mut();
+        ctl.redact_save = None;
+        ctl.window().set_show_redact_dialog(false);
     });
     on!(on_add_text_ok, |c| c.borrow_mut().add_text_ok());
     on!(on_password_ok, |c| password_ok(c));
@@ -1134,13 +1613,17 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
         w.set_show_signatures_dialog(true);
     });
     on!(on_signature_import, |c| {
-        let picked = rfd::FileDialog::new()
-            .set_title("Choose a scan or photo of your signature")
-            .add_filter("Image", &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"])
-            .pick_file();
-        if let Some(path) = picked {
-            c.borrow_mut().import_signature(&path);
-        }
+        let c = c.clone();
+        let _ = slint::spawn_local(async move {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_title("Choose a scan or photo of your signature")
+                .add_filter("Image", &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"])
+                .pick_file()
+                .await;
+            if let Some(file) = picked {
+                c.borrow_mut().import_signature(file.path());
+            }
+        });
     });
     on!(on_signature_delete, |c, i| c
         .borrow_mut()
@@ -1185,18 +1668,22 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
                 format!("{}.textbundle", ctl.stem()),
             )
         };
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = rfd::AsyncFileDialog::new()
             .set_title("Save the Markdown TextBundle as")
             .set_file_name(name);
         if let Some(dir) = start {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(mut path) = dialog.save_file() {
-            if path.extension().map_or(true, |e| e != "textbundle") {
-                path.set_extension("textbundle");
+        let c = c.clone();
+        let _ = slint::spawn_local(async move {
+            if let Some(file) = dialog.save_file().await {
+                let mut path = file.path().to_path_buf();
+                if path.extension().map_or(true, |e| e != "textbundle") {
+                    path.set_extension("textbundle");
+                }
+                c.borrow().export_markdown(pages, path);
             }
-            c.borrow().export_markdown(pages, path);
-        }
+        });
     });
     on!(on_show_print, |c| c.borrow_mut().open_print());
     on!(on_print_ok, |c| c.borrow_mut().print_ok());
@@ -1214,13 +1701,16 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
 pub fn run() -> Result<(), slint::PlatformError> {
     let (w, c) = build(Settings::load())?;
     let licensed = c.borrow().settings.is_licensed();
+    w.show()?;
+    WINDOWS.with(|ws| ws.borrow_mut().push((w.clone_strong(), c.clone())));
+    set_active(&c);
+    refresh_window_menus();
 
     let tick_timer = slint::Timer::default();
-    let tc = c.clone();
     tick_timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(16),
-        move || tick(&tc),
+        tick_all,
     );
 
     // Startup splash for unlicensed users; it closes itself after 20 s.
@@ -1239,14 +1729,24 @@ pub fn run() -> Result<(), slint::PlatformError> {
         );
     }
 
-    // A file named on the command line opens once the window has its size.
-    if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) {
+    // Files named on the command line open once the window has its size,
+    // each in its own window.
+    let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if !paths.is_empty() {
         let oc = c.clone();
-        slint::Timer::single_shot(Duration::from_millis(50), move || open_path(&oc, path));
+        slint::Timer::single_shot(Duration::from_millis(50), move || {
+            for p in paths {
+                open_somewhere(&oc, p);
+            }
+        });
     }
 
-    w.run()?;
-    let _ = c.borrow().settings.save();
+    drop(w);
+    slint::run_event_loop()?;
+    if let Some(c) = active() {
+        let _ = c.borrow().settings.save();
+    }
+    WINDOWS.with(|ws| ws.borrow_mut().clear());
     Ok(())
 }
 
@@ -1262,6 +1762,29 @@ mod tests {
         w.window().set_size(slint::LogicalSize::new(1000.0, 800.0));
         w.show().unwrap();
         (w, c)
+    }
+
+    #[test]
+    fn the_highlight_setting_previews_and_cancel_restores_it() {
+        let (w, c) = window();
+        let theme = w.global::<Theme>();
+        assert!(!theme.get_has_user_highlight());
+        w.invoke_hl_edited("#E53935".into());
+        assert!(theme.get_has_user_highlight());
+        assert_eq!(w.get_hl_hex(), "#E53935");
+        assert_eq!(
+            theme.get_highlight(),
+            slint::Brush::SolidColor(slint::Color::from_rgb_u8(0xE5, 0x39, 0x35))
+        );
+        assert!(
+            w.get_hl_hex() != "" && c.borrow().settings.highlight.is_unset(),
+            "not saved yet"
+        );
+        w.invoke_hl_edited("not a color".into());
+        assert_eq!(w.get_hl_hex(), "#E53935", "bad text is ignored");
+        w.invoke_settings_cancel();
+        assert!(!theme.get_has_user_highlight());
+        assert_eq!(w.get_hl_hex(), "");
     }
 
     fn with_doc(pages: usize) -> (MainWindow, Shared, tempfile::TempDir, PathBuf) {
@@ -1497,6 +2020,224 @@ mod tests {
     }
 
     #[test]
+    fn each_pdf_opens_in_its_own_window() {
+        let (w, c, dir, _) = with_doc(1);
+        WINDOWS.with(|ws| ws.borrow_mut().push((w.clone_strong(), c.clone())));
+        set_active(&c);
+        let second = dir.path().join("second.pdf");
+        numbered_pdf(3).save(&second).unwrap();
+        open_somewhere(&c, second);
+        let all = windows();
+        assert_eq!(all.len(), 2);
+        // The Window menu lists both, in every window, and knows which is which.
+        let names = |w: &MainWindow| -> Vec<String> {
+            let m = w.get_window_names();
+            (0..m.row_count())
+                .map(|i| m.row_data(i).unwrap().to_string())
+                .collect()
+        };
+        let w2 = all[1].borrow().window();
+        assert_eq!(names(&w), ["sample.pdf", "second.pdf"]);
+        assert_eq!(names(&w2), names(&w));
+        assert_eq!((w.get_window_index(), w2.get_window_index()), (0, 1));
+        // Next Window from the last one wraps around to the first.
+        w2.invoke_window_command(2);
+        assert!(Rc::ptr_eq(&active().unwrap(), &c));
+        assert_eq!(c.borrow().page_count(), 1, "the first window keeps its PDF");
+        assert_eq!(all[1].borrow().page_count(), 3);
+        // Edits stay in their window.
+        all[1].borrow_mut().remove_pages(&[0]).unwrap();
+        assert!(all[1].borrow().dirty && !c.borrow().dirty);
+        // Settings changes reach the other window.
+        c.borrow_mut().settings.png_dpi = 300;
+        c.borrow().share_settings();
+        assert_eq!(all[1].borrow().settings.png_dpi, 300);
+        // Close asks about the unsaved window; the clean one just closes.
+        assert!(names(&w)[1].ends_with("Edited"));
+        w2.invoke_close_doc();
+        assert!(w2.get_show_unsaved());
+        w.invoke_close_doc();
+        assert_eq!(windows().len(), 1);
+        assert_eq!(names(&w2).len(), 1);
+        WINDOWS.with(|ws| ws.borrow_mut().clear());
+    }
+
+    #[test]
+    fn go_to_page_dialog_jumps_to_the_typed_page() {
+        let (w, _c, _dir, _) = with_doc(18);
+        w.invoke_open_go_to_page();
+        assert!(w.get_show_go_to_page());
+        assert_eq!(w.get_go_to_page_text(), "1");
+        let go = || {
+            ElementHandle::find_by_accessible_label(&w, "Go")
+                .next()
+                .unwrap()
+        };
+        w.set_go_to_page_text("40".into());
+        go().invoke_accessible_default_action();
+        assert!(w.get_show_go_to_page(), "out of range: stays open");
+        w.set_go_to_page_text("5".into());
+        go().invoke_accessible_default_action();
+        assert!(!w.get_show_go_to_page());
+        assert_eq!(w.get_current_page(), 5);
+    }
+
+    #[test]
+    fn closing_or_quitting_with_changes_asks_to_save() {
+        let (w, c, _dir, _) = with_doc(2);
+        WINDOWS.with(|ws| ws.borrow_mut().push((w.clone_strong(), c.clone())));
+        c.borrow_mut().remove_pages(&[0]).unwrap();
+        assert!(w.get_dirty());
+        // The window's close button.
+        w.window()
+            .dispatch_event_with_result(slint::platform::WindowEvent::CloseRequested)
+            .unwrap();
+        assert!(w.get_show_unsaved());
+        assert_eq!(windows().len(), 1, "still open while asking");
+        w.invoke_unsaved_cancel();
+        assert!(!w.get_show_unsaved());
+        assert_eq!(windows().len(), 1, "Cancel keeps the window");
+        // Quit asks too.
+        w.invoke_quit();
+        assert!(w.get_show_unsaved());
+        w.invoke_unsaved_cancel();
+        assert!(w.get_dirty(), "nothing was lost");
+        WINDOWS.with(|ws| ws.borrow_mut().clear());
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_edits() {
+        let (w, c, _dir, _) = with_doc(3);
+        assert!(!w.get_can_undo());
+        c.borrow_mut().remove_pages(&[0]).unwrap();
+        assert_eq!(w.get_page_count(), 2);
+        assert!(w.get_can_undo() && !w.get_can_redo());
+        w.invoke_undo();
+        assert_eq!(w.get_page_count(), 3);
+        assert!(!w.get_dirty(), "back at the saved state");
+        assert!(w.get_can_redo());
+        w.invoke_redo();
+        assert_eq!(w.get_page_count(), 2);
+        assert!(w.get_dirty());
+    }
+
+    #[test]
+    fn ibeam_selects_text_along_the_line() {
+        let (w, c, _dir, _) = with_doc(2);
+        w.invoke_tool_changed(Tool::Ibeam);
+        drag(&w, &c, 0, (60.0, 730.0), (250.0, 690.0));
+        assert_eq!(c.borrow().tools.selection_text.trim(), "Page 1");
+        assert!(w.get_has_selection());
+        let kinds: Vec<i32> = (0..w.get_marks().row_count())
+            .map(|i| w.get_marks().row_data(i).unwrap().kind)
+            .collect();
+        assert!(kinds.contains(&tools::MARK_SELECTION) && !kinds.contains(&tools::MARK_REGION));
+        w.invoke_tool_changed(Tool::Select);
+        assert!(!w.get_has_selection());
+        // While dragging, the text is highlighted as the pointer moves.
+        w.invoke_tool_changed(Tool::Ibeam);
+        let (x0, y0) = px(&c, 0, 60.0, 710.0);
+        let (x1, y1) = px(&c, 0, 110.0, 710.0);
+        w.invoke_page_drag_live(0, x0, y0, x1, y1);
+        let partial = c.borrow().tools.selection_text.clone();
+        assert!(w.get_has_selection());
+        assert!(
+            !partial.is_empty() && partial.len() < "Page 1".len(),
+            "{partial:?}"
+        );
+    }
+
+    #[test]
+    fn redact_text_lines_marks_the_text_dragged_over() {
+        let (w, c, _dir, _) = with_doc(1);
+        w.invoke_tool_changed(Tool::RedactText);
+        let (x0, y0) = px(&c, 0, 60.0, 710.0);
+        let (x1, y1) = px(&c, 0, 250.0, 710.0);
+        // While dragging, the text shows as bars, and nothing is marked yet.
+        w.invoke_page_drag_live(0, x0, y0, x1, y1);
+        let kinds = || -> Vec<i32> {
+            (0..w.get_marks().row_count())
+                .map(|i| w.get_marks().row_data(i).unwrap().kind)
+                .collect()
+        };
+        assert!(kinds().contains(&tools::MARK_REDACT));
+        assert_eq!(w.get_redact_count(), 0);
+        w.invoke_page_drag(0, x0, y0, x1, y1);
+        assert_eq!(w.get_redact_count(), 1, "one bar for one line");
+        assert!(!w.get_has_selection());
+        let bar = c.borrow().tools.redact_marks[0].1;
+        let chars = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .chars(0)
+            .unwrap();
+        for ch in chars.iter().filter(|ch| !ch.ch.is_whitespace()) {
+            let (x, y) = ch.rect.center();
+            assert!(bar.contains(x, y), "{:?} is under the bar", ch.ch);
+        }
+        // Undo removes it; a click on a bar removes it too.
+        w.invoke_undo();
+        assert_eq!(w.get_redact_count(), 0);
+        w.invoke_redo();
+        let (cx, cy) = bar.center();
+        drag(&w, &c, 0, (cx, cy), (cx, cy));
+        assert_eq!(w.get_redact_count(), 0);
+    }
+
+    #[test]
+    fn redaction_marks_undo_and_are_applied_when_saving() {
+        let (w, c, _dir, path) = with_doc(2);
+        w.invoke_tool_changed(Tool::Redact);
+        // Two boxes, one over "Page 1".
+        drag(&w, &c, 0, (60.0, 730.0), (250.0, 690.0));
+        drag(&w, &c, 1, (300.0, 300.0), (400.0, 200.0));
+        assert_eq!(w.get_redact_count(), 2);
+        assert!(w.get_dirty(), "marks are unsaved changes");
+        let gray = (0..w.get_marks().row_count())
+            .filter(|&i| w.get_marks().row_data(i).unwrap().kind == tools::MARK_REDACT)
+            .count();
+        assert_eq!(gray, 2);
+        w.invoke_undo();
+        assert_eq!(w.get_redact_count(), 1);
+        w.invoke_undo();
+        assert_eq!(w.get_redact_count(), 0);
+        assert!(!w.get_dirty(), "back to the saved file");
+        w.invoke_redo();
+        w.invoke_redo();
+        assert_eq!(w.get_redact_count(), 2);
+        // Other modes keep them.
+        w.invoke_tool_changed(Tool::Select);
+        assert_eq!(w.get_redact_count(), 2);
+        // Saving warns first; Cancel leaves everything as it was.
+        w.invoke_save();
+        assert!(w.get_show_redact_dialog());
+        w.invoke_redact_cancel();
+        assert!(!w.get_show_redact_dialog());
+        assert!(Document::open(&path)
+            .unwrap()
+            .page_text(0)
+            .unwrap()
+            .contains("Page 1"));
+        // Apply and Save writes the redacted file in place.
+        w.invoke_save();
+        w.invoke_redact_ok();
+        match wait_task(&c) {
+            TaskMsg::Redacted(p, bytes) => assert!(c.borrow_mut().redacted(p, bytes)),
+            TaskMsg::Failed(m) => panic!("{m}"),
+            _ => panic!("unexpected message"),
+        }
+        let saved = Document::open(&path).unwrap();
+        assert!(!saved.page_text(0).unwrap().contains("Page 1"));
+        assert!(saved.page_text(1).unwrap().contains("Page 2"));
+        assert_eq!(w.get_redact_count(), 0);
+        assert!(!w.get_dirty());
+    }
+
+    #[test]
     fn redacting_search_hits_saves_a_verified_file_without_the_text() {
         let (w, c, dir, _) = with_doc(3);
         w.set_find_text("Page 2".into());
@@ -1512,7 +2253,7 @@ mod tests {
         let out = dir.path().join("out.pdf");
         c.borrow().apply_redactions(out.clone());
         match wait_task(&c) {
-            TaskMsg::Redacted(path, bytes) => c.borrow_mut().redacted(path, bytes),
+            TaskMsg::Redacted(path, bytes) => assert!(c.borrow_mut().redacted(path, bytes)),
             TaskMsg::Failed(m) => panic!("{m}"),
             _ => panic!("unexpected message"),
         }
@@ -1549,6 +2290,211 @@ mod tests {
             (h.rect.left - 100.0).abs() < 3.0 && (h.rect.top - 400.0).abs() < 3.0,
             "{:?}",
             h.rect
+        );
+    }
+
+    #[test]
+    fn select_object_moves_added_text() {
+        let (w, c, _dir, _) = with_doc(1);
+        w.invoke_tool_changed(Tool::AddText);
+        drag(&w, &c, 0, (100.0, 400.0), (100.0, 400.0));
+        w.set_add_text_text("Hello stamp".into());
+        w.invoke_add_text_ok();
+        let item = || {
+            let doc = c.borrow().doc.clone().unwrap();
+            let items = doc.lock().unwrap().movable_items(0).unwrap();
+            items[0].clone()
+        };
+        let before = item().rect;
+        let (cx, cy) = before.center();
+        w.invoke_tool_changed(Tool::Object);
+        // A click selects it and draws its box.
+        drag(&w, &c, 0, (cx, cy), (cx, cy));
+        assert_eq!(w.get_object_page(), 0);
+        // Dragging moves it.
+        drag(&w, &c, 0, (cx, cy), (cx + 40.0, cy - 30.0));
+        let after = item().rect;
+        assert!(
+            (after.left - before.left - 40.0).abs() < 1.0,
+            "{before:?} {after:?}"
+        );
+        assert!(
+            (before.bottom - after.bottom - 30.0).abs() < 1.0,
+            "{before:?} {after:?}"
+        );
+        assert_eq!(w.get_object_page(), 0, "still selected");
+        // Another mode forgets the selection.
+        w.invoke_tool_changed(Tool::Select);
+        assert_eq!(w.get_object_page(), -1);
+        // Undo puts it back.
+        w.invoke_undo();
+        assert!((item().rect.left - before.left).abs() < 1.0);
+    }
+
+    #[test]
+    fn object_mode_edits_and_deletes_added_text() {
+        let (w, c, _dir, _) = with_doc(1);
+        w.invoke_tool_changed(Tool::AddText);
+        drag(&w, &c, 0, (100.0, 400.0), (100.0, 400.0));
+        w.set_add_text_text("Hello".into());
+        w.set_add_text_size("20".into());
+        w.set_add_text_font(4);
+        w.invoke_add_text_ok();
+        let items = || {
+            let doc = c.borrow().doc.clone().unwrap();
+            let items = doc.lock().unwrap().movable_items(0).unwrap();
+            items
+        };
+        let before = items()[0].rect;
+        w.invoke_tool_changed(Tool::Object);
+        let (cx, cy) = before.center();
+        drag(&w, &c, 0, (cx, cy), (cx, cy));
+        w.invoke_object_double_click();
+        assert!(w.get_show_add_text() && w.get_add_text_editing());
+        assert_eq!(w.get_add_text_text(), "Hello");
+        assert_eq!(w.get_add_text_size(), "20");
+        assert_eq!(w.get_add_text_font(), 4);
+        w.set_add_text_text("Goodbye".into());
+        w.invoke_add_text_ok();
+        assert!(!w.get_show_add_text());
+        assert_eq!(items().len(), 1, "replaced, not added");
+        let after = items()[0].rect;
+        assert!((after.left - before.left).abs() < 1.0 && (after.top - before.top).abs() < 1.0);
+        let text = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .page_text(0)
+            .unwrap();
+        assert!(text.contains("Goodbye") && !text.contains("Hello"));
+        // Cut deletes the selected text.
+        let (cx, cy) = after.center();
+        drag(&w, &c, 0, (cx, cy), (cx, cy));
+        assert_eq!(w.get_object_page(), 0);
+        w.invoke_edit(1);
+        assert!(items().is_empty());
+        assert_eq!(w.get_object_page(), -1);
+        w.invoke_undo();
+        assert_eq!(items().len(), 1);
+        // A new text starts empty after an edit.
+        w.invoke_tool_changed(Tool::AddText);
+        drag(&w, &c, 0, (100.0, 200.0), (100.0, 200.0));
+        assert!(w.get_show_add_text() && !w.get_add_text_editing());
+        assert_eq!(w.get_add_text_text(), "");
+    }
+
+    #[test]
+    fn objects_cannot_be_dragged_off_their_page_but_cut_and_paste_moves_them() {
+        let (w, c, _dir, _) = with_doc(2);
+        w.invoke_tool_changed(Tool::AddText);
+        drag(&w, &c, 0, (100.0, 400.0), (100.0, 400.0));
+        w.set_add_text_text("Movable".into());
+        w.invoke_add_text_ok();
+        let items = |p: usize| {
+            let doc = c.borrow().doc.clone().unwrap();
+            let items = doc.lock().unwrap().movable_items(p).unwrap();
+            items
+        };
+        let before = items(0)[0].rect;
+        w.invoke_tool_changed(Tool::Object);
+        let (cx, cy) = before.center();
+        // Drag far below the page: refused with a message, nothing moves.
+        let (x0, y0) = px(&c, 0, cx, cy);
+        let below = c.borrow().layout.sizes[0].1 + 50.0;
+        w.invoke_page_drag(0, x0, y0, x0, below);
+        assert!(w.get_show_message());
+        assert!(w.get_message_text().contains("Paste"));
+        w.set_show_message(false);
+        assert_eq!(items(0)[0].rect, before);
+        assert!(!c.borrow().tools.object.is_none(), "still selected");
+        // Cut, go to page 2, paste: it lands at the same spot there.
+        w.invoke_edit(1);
+        assert!(items(0).is_empty());
+        w.invoke_go_to_page(2);
+        w.invoke_edit(3);
+        let moved = items(1);
+        assert_eq!(moved.len(), 1);
+        assert!((moved[0].rect.left - before.left).abs() < 1.0);
+        assert!((moved[0].rect.top - before.top).abs() < 1.0);
+        let text = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .page_text(1)
+            .unwrap();
+        assert!(text.contains("Movable"));
+        // Copy and paste on the same page makes a second one, stepped down
+        // and right so it does not hide under the first.
+        assert!(w.get_can_paste_object());
+        w.invoke_edit(2);
+        w.invoke_edit(3);
+        let both = items(1);
+        assert_eq!(both.len(), 2);
+        assert!((both[1].rect.left - both[0].rect.left - 12.0).abs() < 1.0);
+        assert!((both[0].rect.top - both[1].rect.top - 12.0).abs() < 1.0);
+        // A third paste steps again.
+        w.invoke_edit(3);
+        let three = items(1);
+        assert_eq!(three.len(), 3);
+        assert!((three[2].rect.left - three[0].rect.left - 24.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_signature_is_cut_and_pasted_onto_another_page() {
+        let (w, c, _dir, _) = with_doc(2);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            10,
+            image::Rgba([0, 0, 0, 255]),
+        ))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+        c.borrow_mut().set_tool(Tool::Signature);
+        c.borrow_mut().tools.signature = Some((png.into_inner(), 0.25));
+        drag(&w, &c, 0, (100.0, 300.0), (300.0, 100.0));
+        let items = |p: usize| {
+            let doc = c.borrow().doc.clone().unwrap();
+            let items = doc.lock().unwrap().movable_items(p).unwrap();
+            items
+        };
+        let before = items(0)[0].rect;
+        w.invoke_tool_changed(Tool::Object);
+        let (cx, cy) = before.center();
+        drag(&w, &c, 0, (cx, cy), (cx, cy));
+        w.invoke_edit(1);
+        assert!(items(0).is_empty());
+        w.invoke_go_to_page(2);
+        w.invoke_edit(3);
+        let after = items(1)[0].rect;
+        assert!(
+            (after.left - before.left).abs() < 1.0 && (after.width() - before.width()).abs() < 1.0
+        );
+        let img = c
+            .borrow()
+            .doc
+            .clone()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .render(1, 1.0)
+            .unwrap();
+        assert_eq!(img.get_pixel(200, 792 - 200).0[0], 0, "drawn on page 2");
+        // Copy and paste with the pasted signature still selected.
+        assert_eq!(c.borrow().tools.object.as_ref().map(|o| o.0), Some(1));
+        w.invoke_edit(2);
+        w.invoke_edit(3);
+        let two = items(1);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert!(
+            (two[1].rect.left - two[0].rect.left - 12.0).abs() < 1.0,
+            "{two:?}"
         );
     }
 
@@ -1690,7 +2636,7 @@ mod tests {
         let out = dir.path().join("out.pdf");
         c.borrow().apply_redactions(out.clone());
         match wait_task(&c) {
-            TaskMsg::Redacted(path, bytes) => c.borrow_mut().redacted(path, bytes),
+            TaskMsg::Redacted(path, bytes) => assert!(c.borrow_mut().redacted(path, bytes)),
             TaskMsg::Failed(m) => panic!("{m}"),
             _ => panic!("unexpected message"),
         }

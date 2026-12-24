@@ -203,14 +203,15 @@ export component AddTextDialog inherits DialogScrim {
     in-out property <string> size: "12";
     in-out property <string> text-color: "000000";
     in property <string> error;
+    in property <bool> editing;
     in property <int> edit-op;
     in property <int> edit-serial;
     callback ok();
     callback cancel();
     dismiss => { root.cancel(); }
     Card {
-        Title { text: "Add Text"; }
-        Hint { text: "The text is drawn with its first line starting at the point you clicked. Press Return for a new line."; }
+        Title { text: root.editing ? "Edit Text" : "Add Text"; }
+        Hint { text: root.editing ? "Change the text, font, size or color. It stays where it is." : "The text is drawn with its first line starting at the point you clicked. Press Return for a new line."; }
         te := TextEdit {
             height: 90px;
             text <=> root.text;
@@ -237,7 +238,7 @@ export component AddTextDialog inherits DialogScrim {
             alignment: end;
             padding: 0px;
             Button { text: "Cancel"; clicked => { root.cancel(); } }
-            Button { text: "Add"; primary: true; clicked => { root.ok(); } }
+            Button { text: root.editing ? "Done" : "Add"; primary: true; clicked => { root.ok(); } }
         }
     }
     init => { te.focus(); }
@@ -266,6 +267,8 @@ export component SignaturesDialog inherits DialogScrim {
             height: 64px;
             border-radius: 6px;
             background: i == root.current ? Theme.highlight : Theme.window-bg;
+            // Behind the buttons, so it does not swallow their clicks.
+            TouchArea { clicked => { root.current = i; } }
             HorizontalBox {
                 padding: 6px;
                 Rectangle {
@@ -277,7 +280,6 @@ export component SignaturesDialog inherits DialogScrim {
                 Button { text: "Place"; primary: true; clicked => { root.place(i); } }
                 Button { text: "Delete"; clicked => { root.delete(i); } }
             }
-            TouchArea { clicked => { root.current = i; } }
         }
         HorizontalBox {
             padding: 0px;
@@ -487,20 +489,20 @@ export component RedactDialog inherits DialogScrim {
     dismiss => { root.cancel(); }
     Card {
         card-width: 460px;
-        Title { text: "Apply Redactions"; }
+        Title { text: "Save with Redactions"; }
         Text {
-            text: root.mark-count + " area" + (root.mark-count == 1 ? "" : "s") + " on " + root.page-count + " page" + (root.page-count == 1 ? "" : "s") + " will be removed: the text, the image pixels and the drawings under them are deleted from the file, and black bars are drawn in their place.";
+            text: "Saving applies " + root.mark-count + " redaction" + (root.mark-count == 1 ? "" : "s") + " on " + root.page-count + " page" + (root.page-count == 1 ? "" : "s") + ". The text, image pixels and drawings under the gray boxes are permanently deleted from the saved file, and black bars are drawn in their place.";
             color: Theme.text;
             wrap: word-wrap;
         }
-        Hint { text: "The result is saved as a new PDF and checked: PumaPDF reopens it and fails if any redacted text can still be found. This cannot be undone in the new file."; }
+        Hint { text: "PumaPDF checks the result before it replaces the file: the save fails if any redacted text can still be found. Afterwards the redactions cannot be undone, and the undo history starts over. To keep the original, choose Cancel and use Save As."; }
         CheckBox { text: "Remove whole images that a mark touches"; checked <=> root.remove-images; }
         CheckBox { text: "Keep the document information (title, author)"; checked <=> root.keep-metadata; }
         HorizontalBox {
             alignment: end;
             padding: 0px;
             Button { text: "Cancel"; clicked => { root.cancel(); } }
-            Button { text: "Redact and Save As…"; primary: true; clicked => { root.ok(); } }
+            Button { text: "Apply and Save"; primary: true; clicked => { root.ok(); } }
         }
     }
 }
@@ -526,6 +528,52 @@ export component TextResultDialog inherits DialogScrim {
 }
 
 // Asks for the password of a protected PDF.
+// Asks for a page number to jump to.
+export component GoToPageDialog inherits DialogScrim {
+    in property <int> page-count;
+    in-out property <string> page;
+    in property <int> edit-op;
+    in property <int> edit-serial;
+    callback go(int);
+    callback cancel();
+    dismiss => { root.cancel(); }
+    property <bool> valid: root.page.is-float()
+        && root.page.to-float() == floor(root.page.to-float())
+        && root.page.to-float() >= 1 && root.page.to-float() <= root.page-count;
+    function submit() {
+        if root.valid { root.go(root.page.to-float()); }
+    }
+    Card {
+        card-width: 300px;
+        Title { text: "Go to Page"; }
+        HorizontalBox {
+            padding: 0px;
+            Label { text: "Page"; }
+            field := ClipField {
+                horizontal-stretch: 1;
+                text <=> root.page;
+                placeholder-text: "1–" + root.page-count;
+                edit-op: root.edit-op;
+                edit-serial: root.edit-serial;
+                accepted => { root.submit(); }
+            }
+            Label { text: "of " + root.page-count; }
+        }
+        if root.page != "" && !root.valid: Text {
+            text: "Enter a whole number from 1 to " + root.page-count + ".";
+            color: Theme.error-text;
+            wrap: word-wrap;
+        }
+        HorizontalBox {
+            alignment: end;
+            padding: 0px;
+            Button { text: "Cancel"; clicked => { root.cancel(); } }
+            Button { text: "Go"; primary: true; enabled: root.valid; clicked => { root.submit(); } }
+        }
+    }
+    init => { field.focus(); }
+}
+
 export component PasswordDialog inherits DialogScrim {
     in property <string> file-name;
     in-out property <string> password;

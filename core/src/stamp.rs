@@ -63,6 +63,7 @@ impl Document {
         let t = self.page_transform(page)?;
         let turns = t.quarter_turns();
         let (vx, vy) = t.to_view(x, y);
+        let mut bounds: Option<Rect> = None;
         for (i, line) in text.lines().enumerate() {
             if line.is_empty() {
                 continue;
@@ -75,11 +76,33 @@ impl Document {
                 font,
                 PdfPoints::new(style.size),
             )?;
-            obj.set_fill_color(PdfColor::new(r, g, b, 255))?;
+            // The odd alpha marks the text as added, so it can be moved later.
+            obj.set_fill_color(PdfColor::new(r, g, b, crate::objects::ADDED_TEXT_ALPHA))?;
             if turns != 0 {
                 obj.rotate_counter_clockwise_degrees(90.0 * turns as f32)?;
                 obj.translate(PdfPoints::new(lx), PdfPoints::new(ly))?;
             }
+            if let Ok(b) = obj.bounds() {
+                let r = Rect::new(
+                    b.left().value,
+                    b.bottom().value,
+                    b.right().value,
+                    b.top().value,
+                );
+                bounds = Some(bounds.map_or(r, |u| u.union(&r)));
+            }
+        }
+        // A fully transparent rectangle right after the lines ends this text
+        // block, so blocks placed next to each other stay apart.
+        if let Some(r) = bounds {
+            let marker = PdfPagePathObject::new_rect(
+                self.pdf(),
+                PdfRect::new_from_values(r.bottom, r.left, r.top, r.right),
+                None,
+                None,
+                Some(PdfColor::new(0, 0, 0, crate::objects::MARKER_ALPHA)),
+            )?;
+            p.objects_mut().add_path_object(marker)?;
         }
         p.regenerate_content()?;
         Ok(())
@@ -123,7 +146,19 @@ impl Document {
                 PdfPoints::new(rect.bottom - min(ys)),
             )?;
         }
+        // The odd alpha marks the image as added, so it can be moved later.
         p.objects_mut().add_image_object(obj)?;
+        // PDFium does not keep any mark on the image itself when it saves,
+        // so a rectangle filled with a fully transparent color right after
+        // it says that it was added. (An unpainted path would be dropped.)
+        let marker = PdfPagePathObject::new_rect(
+            self.pdf(),
+            PdfRect::new_from_values(rect.bottom, rect.left, rect.top, rect.right),
+            None,
+            None,
+            Some(PdfColor::new(0, 0, 0, crate::objects::MARKER_ALPHA)),
+        )?;
+        p.objects_mut().add_path_object(marker)?;
         p.regenerate_content()?;
         Ok(())
     }
