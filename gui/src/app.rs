@@ -97,6 +97,8 @@ pub struct Ctl {
     after_redact: Option<After>,
     /// Files dragged onto the window from the desktop.
     drops: dropping::DropState,
+    /// The lookup of the AI service's models for the Settings dialog.
+    model_lookup: kit::ai::ModelLookup,
 }
 
 /// One undo step: the PDF and the redaction marks not yet applied. Steps
@@ -1457,6 +1459,7 @@ pub fn build(settings: Settings) -> Result<(MainWindow, Shared), slint::Platform
         redact_save: None,
         after_redact: None,
         drops: dropping::DropState::default(),
+        model_lookup: kit::ai::ModelLookup::new(),
     }));
     dropping::watch(&w, c.borrow().drops.queue.clone());
     w.set_marks(c.borrow().tools.marks.clone().into());
@@ -1832,6 +1835,7 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
     on!(on_show_print, |c| c.borrow_mut().open_print());
     on!(on_print_ok, |c| c.borrow_mut().print_ok());
     on!(on_ai_region, |c, what| c.borrow().ai_region(what));
+    on!(on_ai_lookup, |c| c.borrow().start_ai_lookup());
     on!(on_result_copy, |c| {
         let ctl = c.borrow();
         let text = ctl.window().get_result_text().to_string();
@@ -2902,6 +2906,193 @@ mod tests {
         c.borrow_mut().read_ai_settings();
         assert!(w.get_ai_ready());
         assert_eq!(c.borrow().settings.ai.model, "llava");
+    }
+
+    #[test]
+    fn the_models_are_asked_for_only_once_a_service_is_set_up() {
+        use pumapdf_ai::{AiConfig, Provider};
+        let key_in_env =
+            std::env::var("OPENAI_API_KEY").is_ok() || std::env::var("PUMAPDF_AI_KEY").is_ok();
+        if !key_in_env {
+            assert_eq!(tools::lookup_target(&AiConfig::default()), None);
+        }
+        // A typed address is used as it is, without a trailing slash.
+        let local = AiConfig {
+            base_url: "http://localhost:11434/v1/".into(),
+            ..AiConfig::default()
+        };
+        assert_eq!(
+            tools::lookup_target(&local).map(|t| t.0).as_deref(),
+            Some("http://localhost:11434/v1")
+        );
+        // A key alone means the service's own address.
+        let anthropic = AiConfig {
+            provider: Provider::Anthropic,
+            api_key: "ak-test".into(),
+            ..AiConfig::default()
+        };
+        assert_eq!(
+            tools::lookup_target(&anthropic),
+            Some(("https://api.anthropic.com".into(), "ak-test".into()))
+        );
+        let openai = AiConfig {
+            api_key: "sk-test".into(),
+            ..AiConfig::default()
+        };
+        assert_eq!(
+            tools::lookup_target(&openai).map(|t| t.0).as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+    }
+
+    #[test]
+    fn settings_show_the_ai_rows_with_the_model_as_a_text_field() {
+        let (w, c) = window();
+        open_settings(&c.borrow());
+        for label in ["AI endpoint", "AI API key", "AI model name", "Refresh"] {
+            assert!(shown(&w, label), "{label}");
+        }
+        assert_eq!(w.get_ai_models().row_count(), 0);
+        // With nothing set up, opening Settings asks nobody, and says nothing.
+        if std::env::var("OPENAI_API_KEY").is_err() && std::env::var("PUMAPDF_AI_KEY").is_err() {
+            w.invoke_ai_lookup();
+            assert!(!w.get_ai_loading());
+            assert_eq!(w.get_ai_status(), "");
+        }
+    }
+
+    /// Serve `body` as JSON to every request on a free local port; returns the
+    /// address and the request heads received.
+    fn fake_ai_server(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                log.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf).to_string());
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (base, seen)
+    }
+
+    /// Run the event loop until the running lookup has delivered (at most 10 s).
+    fn wait_for_lookup(w: &MainWindow) {
+        let weak = w.as_weak();
+        let poll = slint::Timer::default();
+        poll.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(10),
+            move || {
+                if !weak.unwrap().get_ai_loading() {
+                    slint::quit_event_loop().unwrap();
+                }
+            },
+        );
+        let give_up = slint::Timer::default();
+        give_up.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(10),
+            || slint::quit_event_loop().unwrap(),
+        );
+        slint::run_event_loop().unwrap();
+        assert!(!w.get_ai_loading(), "the lookup did not finish");
+    }
+
+    fn popups(w: &MainWindow) -> usize {
+        ElementHandle::find_by_element_type_name(w, "ComboBox").count()
+    }
+
+    /// The testing backend with an event loop (which the lookup needs to
+    /// deliver its answer) can be set up once per process, so both scenarios
+    /// run in this one test.
+    #[test]
+    fn the_model_becomes_a_popup_of_the_models_at_the_service() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let new_window = || {
+            let (w, c) = build(Settings::default()).unwrap();
+            w.window().set_size(slint::LogicalSize::new(1000.0, 800.0));
+            w.show().unwrap();
+            (w, c)
+        };
+
+        // A local OpenAI-compatible server (Ollama, LM Studio) needs no key.
+        let (base, seen) =
+            fake_ai_server(r#"{"data":[{"id":"llava"},{"id":"gpt-4o-mini"},{"id":"llama3"}]}"#);
+        let (w, c) = new_window();
+        open_settings(&c.borrow());
+        let before = popups(&w);
+        w.set_ai_base_url(base.into());
+        w.set_ai_model("llava".into());
+        w.invoke_ai_lookup();
+        assert!(w.get_ai_loading(), "the lookup runs in the background");
+        wait_for_lookup(&w);
+        let names: Vec<String> = (0..w.get_ai_models().row_count())
+            .map(|i| w.get_ai_models().row_data(i).unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["gpt-4o-mini", "llama3", "llava"]);
+        assert_eq!(w.get_ai_model_index(), 2, "the saved model is selected");
+        assert_eq!(w.get_ai_status(), "3 models found.");
+        assert_eq!(popups(&w), before + 1, "Model is now a popup");
+        assert!(!shown(&w, "AI model name"));
+        let head = seen.lock().unwrap()[0].to_lowercase();
+        assert!(head.starts_with("get /v1/models "), "{head}");
+        assert!(!head.contains("authorization"), "no key, no header: {head}");
+        // Saving keeps the settings the old fields held.
+        c.borrow_mut().read_ai_settings();
+        let ai = c.borrow().settings.ai.clone();
+        assert_eq!(ai.model, "llava");
+        assert!(ai.base_url.starts_with("http://127.0.0.1:"));
+
+        // A typed key is sent, and an unreachable service leaves the text
+        // field with the typed model and says why.
+        let (base, seen) = fake_ai_server(r#"{"data":[{"id":"m1"}]}"#);
+        let (w, c) = new_window();
+        open_settings(&c.borrow());
+        w.set_ai_base_url(base.into());
+        w.set_ai_key("sk-test".into());
+        w.invoke_ai_lookup();
+        wait_for_lookup(&w);
+        let head = seen.lock().unwrap()[0].to_lowercase();
+        assert!(head.contains("authorization: bearer sk-test"), "{head}");
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        w.set_ai_base_url(format!("http://127.0.0.1:{port}").into());
+        w.set_ai_model("my-model".into());
+        w.invoke_ai_lookup();
+        wait_for_lookup(&w);
+        assert_eq!(w.get_ai_models().row_count(), 0);
+        assert!(w.get_ai_status_is_error());
+        assert!(w.get_ai_status().starts_with("Can't reach 127.0.0.1:"));
+        assert!(shown(&w, "AI model name"), "the model can still be typed");
+        assert_eq!(w.get_ai_model(), "my-model");
+
+        // Cancel puts the saved settings back and forgets the list.
+        w.invoke_settings_cancel();
+        assert_eq!(w.get_ai_base_url(), "");
+        assert_eq!(w.get_ai_models().row_count(), 0);
+        assert_eq!(w.get_ai_status(), "");
+        drop(c);
     }
 
     /// A 3-page numbered document whose page 2 is rotated 90 degrees.

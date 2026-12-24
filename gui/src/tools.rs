@@ -1272,6 +1272,11 @@ impl Ctl {
 
     pub(super) fn show_ai_settings(&self) {
         let w = self.window();
+        // A lookup from an earlier visit must not fill in this one.
+        self.model_lookup.cancel();
+        w.set_ai_loading(false);
+        show_model_choices(&w, kit::ai::ModelChoices::from_result(Ok(vec![]), ""));
+        w.set_ai_status("".into());
         let ai = &self.settings.ai;
         w.set_ai_provider(if ai.provider == Provider::Anthropic {
             1
@@ -1283,19 +1288,71 @@ impl Ctl {
         w.set_ai_key(ai.api_key.clone().into());
     }
 
+    /// List the models at the service typed in Settings, for the Model popup.
+    /// The lookup runs in the background; only the newest one is shown. Nobody
+    /// is asked until a service is set up (see [`lookup_target`]).
+    pub(super) fn start_ai_lookup(&self) {
+        let w = self.window();
+        let typed = AiConfig {
+            provider: provider_at(w.get_ai_provider()),
+            base_url: w.get_ai_base_url().trim().to_string(),
+            api_key: w.get_ai_key().trim().to_string(),
+            ..AiConfig::default()
+        };
+        let Some((endpoint, key)) = lookup_target(&typed) else {
+            self.model_lookup.cancel();
+            w.set_ai_loading(false);
+            show_model_choices(&w, kit::ai::ModelChoices::from_result(Ok(vec![]), ""));
+            w.set_ai_status("".into());
+            return;
+        };
+        w.set_ai_loading(true);
+        let weak = self.w.clone();
+        self.model_lookup.start(&endpoint, &key, move |result| {
+            let _ = weak.upgrade_in_event_loop(move |w| {
+                // The model may have been typed or picked while the lookup ran.
+                let current = w.get_ai_model();
+                show_model_choices(&w, kit::ai::ModelChoices::from_result(result, &current));
+                w.set_ai_loading(false);
+            });
+        });
+    }
+
     pub(super) fn read_ai_settings(&mut self) {
         let w = self.window();
         let ai = &mut self.settings.ai;
-        ai.provider = if w.get_ai_provider() == 1 {
-            Provider::Anthropic
-        } else {
-            Provider::OpenAiCompatible
-        };
+        ai.provider = provider_at(w.get_ai_provider());
         ai.base_url = w.get_ai_base_url().trim().to_string();
         ai.model = w.get_ai_model().trim().to_string();
         ai.api_key = w.get_ai_key().trim().to_string();
         self.sync_tool_flags();
     }
+}
+
+/// The service chosen in the Settings dropdown (0 OpenAI-compatible, 1 Anthropic).
+fn provider_at(index: i32) -> Provider {
+    if index == 1 {
+        Provider::Anthropic
+    } else {
+        Provider::OpenAiCompatible
+    }
+}
+
+/// Fill the Model popup (or put the text field back) and the status line.
+fn show_model_choices(w: &MainWindow, choices: kit::ai::ModelChoices) {
+    w.set_ai_model_index(choices.index());
+    let models: Vec<SharedString> = choices.models.iter().map(SharedString::from).collect();
+    w.set_ai_models(slint::ModelRc::new(VecModel::from(models)));
+    w.set_ai_status(choices.status.into());
+    w.set_ai_status_is_error(choices.is_error);
+}
+
+/// Where the Model popup's list comes from: the address (the service's own
+/// when none is typed) and the key (from the environment when none is typed),
+/// or `None` when no AI service is set up, so that opening Settings never
+/// contacts a service the user hasn't chosen.
+pub fn lookup_target(ai: &AiConfig) -> Option<(String, String)> {
+    ai_ready(ai).then(|| (ai.effective_base_url().to_string(), ai.resolve_key()))
 }
 
 /// Whether an AI service is set up: a key (here or in the environment), or

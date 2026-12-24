@@ -23,7 +23,7 @@ pumapdf-redact.workspace = true
 pumapdf-ai.workspace = true
 # Copy selected page text to the system clipboard.
 arboard = "3"
-glowingcat-rust-kit.workspace = true
+glowingcat-rust-kit = { workspace = true, features = ["ai"] }
 
 # macOS: put About and Settings in the application menu. Versions match
 # Slint 1.18's winit backend so there is one objc2 in the graph.

@@ -5,6 +5,7 @@ import { Button, ScrollView, Palette, HorizontalBox, VerticalBox, ComboBox } fro
 import { Theme, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { Swatch, HlCell } from "@glowingcat/highlight.slint";
+import { AiEndpointRows } from "@glowingcat/ai.slint";
 import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog } from "dialogs.slint";
 export { FieldRow }
 
@@ -344,6 +345,13 @@ export component MainWindow inherits Window {
     in-out property <string> ai-base-url;
     in-out property <string> ai-model;
     in-out property <string> ai-key;
+    // The models the service lists (the Model popup), filled by `ai-lookup`.
+    in property <[string]> ai-models;
+    in-out property <int> ai-model-index: -1;
+    in property <bool> ai-loading;
+    in property <string> ai-status;
+    in property <bool> ai-status-is-error;
+    callback ai-lookup();
     callback range-ok();
     callback split-ok();
     callback unsaved-save();
@@ -993,26 +1001,34 @@ export component MainWindow inherits Window {
             picked(h) => { root.hl-edited(h); }
         }
         Text { text: "AI service (optional)"; color: Theme.text; font-weight: 700; }
-        Text { text: "Used only when you choose an AI option. The page text or images you choose are sent to this service."; color: Theme.muted-text; wrap: word-wrap; }
+        Text { text: "Used when you choose an AI option, and here to list the models the service offers. The page text or images you choose are sent to this service."; color: Theme.muted-text; wrap: word-wrap; }
         HorizontalBox {
             padding: 0px;
-            Text { text: "Service"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
-            ComboBox { horizontal-stretch: 1; model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic"]; current-index <=> root.ai-provider; }
+            Text { text: "Service"; color: Theme.text; vertical-alignment: center; min-width: 76px; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic"];
+                current-index <=> root.ai-provider;
+                // A blank endpoint means this service's own address.
+                selected(v) => { root.ai-lookup(); }
+            }
         }
-        HorizontalBox {
-            padding: 0px;
-            Text { text: "Base URL"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
-            ClipField { horizontal-stretch: 1; text <=> root.ai-base-url; placeholder-text: "default for the service"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
-        }
-        HorizontalBox {
-            padding: 0px;
-            Text { text: "Model"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
-            ClipField { horizontal-stretch: 1; text <=> root.ai-model; placeholder-text: "default for the service"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
-        }
-        HorizontalBox {
-            padding: 0px;
-            Text { text: "API key"; color: Theme.text; vertical-alignment: center; min-width: 70px; }
-            ClipField { horizontal-stretch: 1; text <=> root.ai-key; password: true; placeholder-text: "empty: from the environment (none for Ollama)"; edit-op: root.edit-op; edit-serial: root.edit-serial; }
+        AiEndpointRows {
+            endpoint <=> root.ai-base-url;
+            api-key <=> root.ai-key;
+            model <=> root.ai-model;
+            models: root.ai-models;
+            model-index <=> root.ai-model-index;
+            loading: root.ai-loading;
+            status: root.ai-status;
+            status-is-error: root.ai-status-is-error;
+            endpoint-placeholder: root.ai-provider == 1 ? "default: https://api.anthropic.com" : "default: https://api.openai.com/v1";
+            key-placeholder: "empty: from the environment (none for Ollama)";
+            model-placeholder: "default for the service";
+            lookup-when-empty: true;
+            edit-op: root.edit-op;
+            edit-serial: root.edit-serial;
+            lookup => { root.ai-lookup(); }
         }
     }
 }

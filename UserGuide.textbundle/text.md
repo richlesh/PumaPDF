@@ -261,11 +261,13 @@ AI features are optional and off until you set up a service in **Settings**:
 | Setting | What to enter |
 |---------|---------------|
 | **Service** | **OpenAI-compatible** for OpenAI, Ollama, LM Studio and similar services, or **Anthropic** |
-| **Base URL** | Leave empty for OpenAI or Anthropic. For Ollama on this computer use `http://localhost:11434/v1`. |
-| **Model** | Leave empty for the default, or a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama) |
+| **Endpoint** | Leave empty for OpenAI or Anthropic. For Ollama on this computer use `http://localhost:11434/v1`. |
 | **API key** | Your key. Leave empty to use the `PUMAPDF_AI_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable, or for a local service that needs none. |
+| **Model** | Leave empty for the default, or choose a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama). Once the endpoint and key are entered, the field becomes a menu of the models the service lists; **Refresh** asks again. If the service has no model list, type the model name. |
 
-Nothing is sent until you choose an AI option, and then only the text or page images it needs. With a box selected (see [Selecting and Copying Text](#selecting-and-copying-text)), the **Tools** menu offers:
+Settings asks the service for its model list only when a service is set up (an endpoint or a key), and only to fill that menu. An API key is never sent over plain `http` to another computer; use an `https` address.
+
+Apart from that model list, nothing is sent until you choose an AI option, and then only the text or page images it needs. With a box selected (see [Selecting and Copying Text](#selecting-and-copying-text)), the **Tools** menu offers:
 
 - **Selection as Markdown Table (AI)** turns a table into a Markdown table.
 - **Selection as LaTeX Formula (AI)** turns a formula into LaTeX.
