@@ -265,13 +265,13 @@ pub enum ExportFormat {
 const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
-    /// Every format, in menu order.
+    /// Every format, in menu (alphabetical) order.
     pub const ALL: [ExportFormat; 5] = [
-        ExportFormat::Png,
-        ExportFormat::Jpeg,
-        ExportFormat::Tiff,
         ExportFormat::Heic,
+        ExportFormat::Jpeg,
         ExportFormat::Jpeg2000,
+        ExportFormat::Png,
+        ExportFormat::Tiff,
     ];
 
     /// The formats this platform can write.

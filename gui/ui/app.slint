@@ -2,7 +2,7 @@
 // PumaPDF main window: menu bar, toolbar, page thumbnails and the page view.
 
 import { Button, ScrollView, Palette, HorizontalBox, VerticalBox, ComboBox } from "std-widgets.slint";
-import { Theme, ClipField } from "@glowingcat/theme.slint";
+import { Theme, ClipField, DialogScrim } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { Swatch, HlCell } from "@glowingcat/highlight.slint";
 import { AiEndpointRows } from "@glowingcat/ai.slint";
@@ -116,6 +116,140 @@ component ToolButton inherits Rectangle {
         }
     }
     Tooltip { text: @markdown("\{root.tip != "" ? root.tip : root.label != "" ? root.label : root.text}"); }
+}
+
+// Every page as a small picture in a grid. Click, Cmd/Ctrl-click and
+// Shift-click select as in the thumbnail column; dragging moves the selected
+// pages; double-click goes to a page.
+component ContactSheet inherits DialogScrim {
+    in property <[ThumbItem]> thumbs;
+    in property <int> current-page; // one-based
+    callback clicked(int, bool, bool); // index, toggle, extend
+    callback moved(int);               // insert the selection before this page
+    callback open-page(int);
+    callback close();
+    dismiss => { root.close(); }
+    property <length> cell-w: 132px;
+    property <length> cell-h: 172px;
+    property <length> pic-w: 104px;
+    property <length> pic-h: 136px;
+    property <int> cols: max(1, floor((card.width - 32px) / root.cell-w));
+    // While dragging: the gap the pages would go into (-1: none).
+    property <int> gap: -1;
+    property <int> gap-row;
+    property <int> gap-col;
+    property <bool> dragging;
+    card := Rectangle {
+        width: min(root.width - 80px, 1100px);
+        height: root.height - 80px;
+        background: Theme.card-bg;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        // Keep clicks on the card from closing it.
+        TouchArea {}
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Contact Sheet"; font-size: 18px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Drag to reorder. Cmd/Ctrl-click or Shift-click to select several. Double-click to go to a page.";
+                    color: Theme.muted-text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button { text: "Done"; primary: true; clicked => { root.close(); } }
+            }
+            sheet := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: ceil(root.thumbs.length / root.cols) * root.cell-h + 8px;
+                for t[i] in root.thumbs: Rectangle {
+                    property <float> k: min(root.pic-w / max(t.width, 1px), root.pic-h / max(t.height, 1px));
+                    x: mod(i, root.cols) * root.cell-w;
+                    y: floor(i / root.cols) * root.cell-h;
+                    width: root.cell-w;
+                    height: root.cell-h;
+                    Rectangle {
+                        x: 6px;
+                        y: 4px;
+                        width: parent.width - 12px;
+                        height: parent.height - 8px;
+                        border-radius: 6px;
+                        background: t.selected ? Theme.highlight : (i + 1 == root.current-page ? Theme.hover-row : transparent);
+                    }
+                    Rectangle {
+                        width: t.width * k;
+                        height: t.height * k;
+                        x: (parent.width - self.width) / 2;
+                        y: 10px + (root.pic-h - self.height) / 2;
+                        background: white;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image { source: t.image; width: parent.width; height: parent.height; image-fit: fill; }
+                    }
+                    Text {
+                        y: 10px + root.pic-h + 6px;
+                        width: parent.width;
+                        text: i + 1;
+                        horizontal-alignment: center;
+                        color: t.selected ? Theme.highlight-text : Theme.muted-text;
+                    }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: "Sheet page " + (i + 1);
+                        accessible-action-default => { root.clicked(i, false, false); }
+                        property <bool> defer;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                root.dragging = false;
+                                self.defer = t.selected && !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift);
+                                if !self.defer {
+                                    root.clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                }
+                            }
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                if root.dragging {
+                                    root.dragging = false;
+                                    if root.gap >= 0 { root.moved(root.gap); }
+                                    root.gap = -1;
+                                } else if self.defer {
+                                    root.clicked(i, false, false);
+                                }
+                                self.defer = false;
+                            }
+                        }
+                        moved => {
+                            if self.pressed && (root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                                root.dragging = true;
+                                // The pointer in sheet content coordinates, and the
+                                // gap between cells nearest to it.
+                                let px = parent.x + self.mouse-x;
+                                let py = parent.y + self.mouse-y;
+                                let rows = ceil(root.thumbs.length / root.cols);
+                                root.gap-row = clamp(floor(py / root.cell-h), 0, max(0, rows - 1));
+                                root.gap-col = clamp(round(px / root.cell-w), 0, root.cols);
+                                root.gap = min(root.thumbs.length, root.gap-row * root.cols + root.gap-col);
+                            }
+                        }
+                        double-clicked => { root.open-page(i); }
+                    }
+                }
+                // Where the dragged pages would go.
+                if root.dragging && root.gap >= 0: Rectangle {
+                    x: root.gap-col * root.cell-w - 2px;
+                    y: root.gap-row * root.cell-h + 8px;
+                    width: 4px;
+                    height: root.cell-h - 16px;
+                    border-radius: 2px;
+                    background: Theme.highlight;
+                }
+            }
+        }
+    }
 }
 
 export component MainWindow inherits Window {
@@ -234,6 +368,9 @@ export component MainWindow inherits Window {
     // Reordering: a thumbnail is being dragged; where the pointer is (window y).
     in-out property <bool> thumb-dragging;
     callback thumb-drag(length);
+    // The contact sheet: every page in a grid.
+    in-out property <bool> show-contact-sheet;
+    callback sheet-moved(int);
     callback thumb-drop();
     // A file is being dragged over the window.
     in property <bool> drag-hover;
@@ -386,7 +523,7 @@ export component MainWindow inherits Window {
         || root.show-settings || root.show-unsaved || root.show-message
         || root.range-op != RangeOp.none || root.split-open
         || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
-        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page;
+        || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page || root.show-contact-sheet;
     out property <bool> dialog-open: root.modal;
 
     // On macOS, About and Settings go in the application menu (see
@@ -461,6 +598,8 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "View";
+            MenuItem { title: "Contact Sheet"; enabled: root.doc-loaded && root.page-count > 0 && !root.dialog-open; shortcut: @keys(Control + Shift + C); activated => { root.show-contact-sheet = true; } }
+            MenuSeparator {}
             MenuItem { title: "Zoom In"; enabled: root.doc-loaded; shortcut: @keys(Control + Shift? + "+"); activated => { root.zoom-in(); } }
             MenuItem { title: "Zoom Out"; enabled: root.doc-loaded; shortcut: @keys(Control + "-"); activated => { root.zoom-out(); } }
             MenuItem { title: "Actual Size"; enabled: root.doc-loaded; shortcut: @keys(Control + "0"); activated => { root.zoom-actual(); } }
@@ -927,6 +1066,14 @@ export component MainWindow inherits Window {
         keep-metadata <=> root.redact-keep-metadata;
         ok => { root.redact-ok(); }
         cancel => { root.redact-cancel(); keys.focus(); }
+    }
+    if root.show-contact-sheet: ContactSheet {
+        thumbs: root.thumbs;
+        current-page: root.current-page;
+        clicked(i, toggle, extend) => { root.thumb-clicked(i, toggle, extend); }
+        moved(to) => { root.sheet-moved(to); }
+        open-page(i) => { root.show-contact-sheet = false; root.thumb-clicked(i, false, false); keys.focus(); }
+        close => { root.show-contact-sheet = false; keys.focus(); }
     }
     if root.show-go-to-page: GoToPageDialog {
         page-count: root.page-count;

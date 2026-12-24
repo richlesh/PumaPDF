@@ -1091,11 +1091,10 @@ fn show_range_dialog(c: &Shared, op: RangeOp) {
     let formats = pumapdf_core::ExportFormat::available();
     let names: Vec<SharedString> = formats.iter().map(|f| f.name().into()).collect();
     w.set_range_choices(slint::ModelRc::new(VecModel::from(names)));
-    let last = pumapdf_core::ExportFormat::from_name(&ctl.settings.export_format);
-    w.set_range_choice(
-        last.and_then(|f| formats.iter().position(|&g| g == f))
-            .unwrap_or(0) as i32,
-    );
+    // The format used last, else PNG.
+    let last = pumapdf_core::ExportFormat::from_name(&ctl.settings.export_format)
+        .unwrap_or(pumapdf_core::ExportFormat::Png);
+    w.set_range_choice(formats.iter().position(|&g| g == last).unwrap_or(0) as i32);
     w.set_range_error(SharedString::new());
     w.set_range_op(op);
 }
@@ -1504,6 +1503,11 @@ fn wire(w: &MainWindow, c: &Shared) {
     on!(on_open_settings, |c| open_settings(&c.borrow()));
     on!(on_thumb_drag, |c, y| c.borrow_mut().thumb_drag(y));
     on!(on_thumb_drop, |c| c.borrow_mut().thumb_drop());
+    on!(on_sheet_moved, |c, to| {
+        let mut ctl = c.borrow_mut();
+        let pages: Vec<usize> = ctl.selection.iter().copied().collect();
+        ctl.move_pages(&pages, to.max(0) as usize);
+    });
     on!(on_import_pages, |c| import_with_dialog(c));
     on!(on_rotate_pages, |c, turns| c
         .borrow_mut()
@@ -2112,13 +2116,16 @@ mod tests {
         w.set_range_extra("5000".into());
         w.invoke_range_ok();
         assert!(w.get_range_error().contains("1200"));
-        // The formats this platform writes, PNG first.
+        // The formats this platform writes, in alphabetical order, with PNG chosen.
         let names: Vec<String> = (0..w.get_range_choices().row_count())
             .map(|i| w.get_range_choices().row_data(i).unwrap().to_string())
             .collect();
-        assert_eq!(names[..3], ["PNG", "JPEG", "TIFF"]);
-        assert_eq!(names.len(), if cfg!(target_os = "macos") { 5 } else { 3 });
-        assert_eq!(w.get_range_choice(), 0);
+        if cfg!(target_os = "macos") {
+            assert_eq!(names, ["HEIC", "JPEG", "JPEG 2000", "PNG", "TIFF"]);
+        } else {
+            assert_eq!(names, ["JPEG", "PNG", "TIFF"]);
+        }
+        assert_eq!(names[w.get_range_choice() as usize], "PNG");
     }
 
     #[test]
@@ -2425,6 +2432,31 @@ mod tests {
         assert_eq!(texts(), ["Page 3", "Page 4", "Page 1", "Page 2"]);
         w.invoke_undo();
         assert_eq!(texts(), ["Page 1", "Page 2", "Page 3", "Page 4"]);
+    }
+
+    #[test]
+    fn the_contact_sheet_selects_and_reorders_pages() {
+        let (w, c, _dir, _) = with_doc(5);
+        w.set_show_contact_sheet(true);
+        assert!(shown(&w, "Sheet page 5"), "a cell per page");
+        ElementHandle::find_by_accessible_label(&w, "Sheet page 2")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        assert_eq!(c.borrow().selection, BTreeSet::from([1]));
+        // Cmd/Ctrl-click adds a page; Shift-click selects a range.
+        w.invoke_thumb_clicked(3, true, false);
+        assert_eq!(c.borrow().selection, BTreeSet::from([1, 3]));
+        w.invoke_thumb_clicked(4, false, true);
+        assert_eq!(c.borrow().selection, BTreeSet::from([3, 4]));
+        // Dropping in the first gap moves pages 4 and 5 to the front.
+        w.invoke_sheet_moved(0);
+        let doc = c.borrow().doc.clone().unwrap();
+        let order: Vec<String> = (0..5)
+            .map(|p| doc.lock().unwrap().page_text(p).unwrap().trim().to_string())
+            .collect();
+        assert_eq!(order, ["Page 4", "Page 5", "Page 1", "Page 2", "Page 3"]);
+        assert!(w.get_show_contact_sheet(), "the sheet stays open");
     }
 
     #[test]
