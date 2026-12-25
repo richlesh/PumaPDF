@@ -937,7 +937,6 @@ export component MainWindow inherits Window {
                     }
                     if !root.doc-loaded: VerticalBox {
                         alignment: center;
-                        Image { source: root.app-icon; width: 128px; height: 128px; opacity: 0.8; x: (parent.width - self.width) / 2; }
                         Text { text: root.drag-hover ? "Drop to open" : "Open a PDF, or drop one here, to get started"; color: Theme.muted-text; font-size: root.base-font-size * 1.3; horizontal-alignment: center; }
                         HorizontalBox {
                             alignment: center;

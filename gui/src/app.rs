@@ -2510,6 +2510,9 @@ mod tests {
         assert!(first.starts_with("English"), "{first}");
         w.invoke_ocr_ok();
         assert!(!w.get_show_ocr_dialog());
+        assert!(w.get_show_message(), "told that it runs in the background");
+        assert!(w.get_message_text().contains("background"));
+        w.set_show_message(false);
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             assert!(std::time::Instant::now() < deadline, "OCR did not finish");
@@ -2526,6 +2529,9 @@ mod tests {
                     assert_eq!(skipped, 1, "the text page is skipped");
                     assert!(words >= 2);
                     c.borrow_mut().ocr_done(pages, skipped, words, error);
+                    assert!(w.get_show_message(), "told that it is done");
+                    assert_eq!(w.get_message_title(), "Text Recognition Done");
+                    assert!(w.get_message_text().contains("on 1 page"));
                     break;
                 }
                 Ok(_) => {}

@@ -60,6 +60,16 @@ impl Ctl {
         w.set_show_ocr_dialog(false);
         self.settings.ocr_language = lang.code.clone();
         self.share_settings();
+        let n = pages.len();
+        self.show_message(
+            "Recognizing Text",
+            &format!(
+                "PumaPDF is recognizing the text of {n} page{} in {} in the background. \
+                 You can keep working; you will be told when it is done.",
+                plural(n),
+                lang.name
+            ),
+        );
         self.start_ocr(pages, lang.code.clone());
     }
 
@@ -148,8 +158,9 @@ impl Ctl {
             status += " Save to keep the text.";
         }
         self.set_status(&status);
-        if let Some(e) = error {
-            self.show_message("Text recognition stopped", &e);
+        match error {
+            Some(e) => self.show_message("Text Recognition Stopped", &format!("{e}\n\n{status}")),
+            None => self.show_message("Text Recognition Done", &status),
         }
     }
 }

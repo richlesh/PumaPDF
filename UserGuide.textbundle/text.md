@@ -6,7 +6,7 @@
 
 # PumaPDF User Guide
 
-**Version 1.1.0**
+**Version 1.1.1**
 
 PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails and a contact sheet; select, copy and find text; fill in forms; add, move and edit text and signatures; redact information so it cannot be recovered; print; export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown; and build documents by inserting PDFs and images, reordering, rotating, splitting, extracting and removing pages. Recognize the text of scanned pages so it can be selected and searched. Every edit can be undone. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
@@ -291,7 +291,7 @@ A scanned page is a picture: its text cannot be selected, copied or found. **Too
 1. Select pages in the thumbnails if you want only some of them.
 2. Choose **Tools > Recognize Text (OCR)…**.
 3. Choose **Selected pages** or **Whole document**, and the **Language** of the text (English is chosen the first time; PumaPDF remembers your choice).
-4. Click **Recognize**. The status bar shows the progress; you can keep reading meanwhile.
+4. Click **Recognize**. A message confirms that the text is being recognized in the background; you can keep working, and the status bar shows the progress. When it is done, a second message tells you how many words were found on how many pages.
 
 Pages that already have text, typed or recognized before, are skipped, so text is never doubled. The result is one step for **Undo** and is kept when you save. Nothing is sent over the network.
 
