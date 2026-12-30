@@ -207,7 +207,7 @@ pub(crate) fn parse_tesseract_tsv(tsv: &str, width: u32, height: u32) -> Vec<Ocr
             let num = |i: usize| f[i].trim().parse::<f32>().ok();
             let (l, t, bw, bh) = (num(6)?, num(7)?, num(8)?, num(9)?);
             let text = f[11..].join("\t").trim().to_string();
-            (!text.is_empty()).then(|| OcrWord {
+            (!text.is_empty()).then_some(OcrWord {
                 text,
                 left: l / w,
                 top: t / h,
