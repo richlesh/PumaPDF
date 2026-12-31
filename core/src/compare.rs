@@ -135,7 +135,11 @@ impl CompareReport {
                 let _ = writeln!(s, "Page {}: differs", p.page);
             }
             for l in &p.text_changes {
-                let sign = if l.kind == DiffKind::Removed { '-' } else { '+' };
+                let sign = if l.kind == DiffKind::Removed {
+                    '-'
+                } else {
+                    '+'
+                };
                 let _ = writeln!(s, "  {sign} {}", l.text);
             }
             if let Some(v) = &p.visual {
@@ -274,7 +278,8 @@ pub fn diff_lines(a: &[String], b: &[String]) -> Vec<DiffLine> {
                 out.push(line(DiffKind::Same, &ma[i]));
                 i += 1;
                 j += 1;
-            } else if j == mb.len() || (i < ma.len() && lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+            } else if j == mb.len() || (i < ma.len() && lcs[(i + 1) * w + j] >= lcs[i * w + j + 1])
+            {
                 out.push(line(DiffKind::Removed, &ma[i]));
                 i += 1;
             } else {

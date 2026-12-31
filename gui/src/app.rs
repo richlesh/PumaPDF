@@ -976,7 +976,11 @@ fn merge_with_dialog(c: &Shared) {
             });
         let ctl = c.borrow();
         match result {
-            Ok(n) => ctl.set_status(&format!("Merged {} files ({n} pages) into {}", files.len(), out.display())),
+            Ok(n) => ctl.set_status(&format!(
+                "Merged {} files ({n} pages) into {}",
+                files.len(),
+                out.display()
+            )),
             Err(e) => ctl.show_message("Could not merge the PDFs", &e.to_string()),
         }
     });
@@ -2209,16 +2213,26 @@ mod tests {
         assert_eq!(w.get_range_pages(), "reverse");
         w.set_range_pages("1,1,2".into());
         w.invoke_range_ok();
-        assert!(w.get_range_error().contains("twice"), "{}", w.get_range_error());
+        assert!(
+            w.get_range_error().contains("twice"),
+            "{}",
+            w.get_range_error()
+        );
         w.set_range_pages("3,rest".into());
         w.invoke_range_ok();
         assert_eq!(w.get_range_op(), RangeOp::None);
         assert!(w.get_dirty());
         w.invoke_save();
-        assert_eq!(page_numbers(&Document::open(&path).unwrap()), vec![3, 1, 2, 4]);
+        assert_eq!(
+            page_numbers(&Document::open(&path).unwrap()),
+            vec![3, 1, 2, 4]
+        );
         w.invoke_undo();
         w.invoke_save();
-        assert_eq!(page_numbers(&Document::open(&path).unwrap()), vec![1, 2, 3, 4]);
+        assert_eq!(
+            page_numbers(&Document::open(&path).unwrap()),
+            vec![1, 2, 3, 4]
+        );
         drop(c);
     }
 

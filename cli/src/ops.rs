@@ -41,7 +41,12 @@ pub fn merge_files(inputs: &[PathBuf], output: &Path, password: &Password) -> Re
     Ok(merged.page_count())
 }
 
-pub fn reorder_file(input: &Path, order: &str, output: &Path, password: &Password) -> Result<usize> {
+pub fn reorder_file(
+    input: &Path,
+    order: &str,
+    output: &Path,
+    password: &Password,
+) -> Result<usize> {
     let doc = open(input, password)?;
     let order = parse_order(order, doc.page_count())?;
     let out = doc.reordered(&order)?;
@@ -76,7 +81,9 @@ pub fn resolve_language(engine: Engine, language: Option<&str>) -> Result<String
             .find(|l| l.code.eq_ignore_ascii_case(code))
             .map(|l| l.code.clone())
             .ok_or_else(|| {
-                anyhow::anyhow!("{code:?} is not an OCR language here; see `pumapdf ocr --languages`")
+                anyhow::anyhow!(
+                    "{code:?} is not an OCR language here; see `pumapdf ocr --languages`"
+                )
             })?,
         None => langs[ocr::default_index(&langs).unwrap_or(0)].code.clone(),
     })
@@ -310,7 +317,13 @@ fn failing(input: &Path, e: anyhow::Error) -> Job {
 }
 
 /// One job per input, writing `template` in the output folder.
-fn simple_jobs<F>(common: &Common, template: &str, op: &str, f: F, pw: &Password) -> Result<Vec<Job>>
+fn simple_jobs<F>(
+    common: &Common,
+    template: &str,
+    op: &str,
+    f: F,
+    pw: &Password,
+) -> Result<Vec<Job>>
 where
     F: Fn(&Path, &Path, &Password) -> Result<String> + Send + Clone + 'static,
 {
@@ -339,7 +352,11 @@ fn merge_jobs(common: &Common, per_folder: bool, pw: &Password) -> Result<Vec<Jo
     let template = template_or(common, "merged.pdf")?;
     let mut groups: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for i in expand_inputs(&common.inputs)? {
-        let key = if per_folder { out_for(&i, &None) } else { PathBuf::new() };
+        let key = if per_folder {
+            out_for(&i, &None)
+        } else {
+            PathBuf::new()
+        };
         groups.entry(key).or_default().push(i);
     }
     Ok(groups
@@ -347,7 +364,9 @@ fn merge_jobs(common: &Common, per_folder: bool, pw: &Password) -> Result<Vec<Jo
         .map(|(folder, files)| {
             let name = if per_folder && common.template.is_none() {
                 let f = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-                let n = f.file_name().map_or("folder".into(), |n| n.to_string_lossy().into_owned());
+                let n = f
+                    .file_name()
+                    .map_or("folder".into(), |n| n.to_string_lossy().into_owned());
                 format!("{n}-merged.pdf")
             } else {
                 template.clone()
@@ -395,7 +414,10 @@ fn split_jobs(
                     outputs,
                     run: Box::new(move || {
                         let n = split_file(&i2, &groups, &o2, &pw)?;
-                        Ok(JobOk { line: format!("{n} part(s)"), differs: false })
+                        Ok(JobOk {
+                            line: format!("{n} part(s)"),
+                            differs: false,
+                        })
                     }),
                 });
             }
@@ -420,13 +442,21 @@ fn compare_jobs(
             .out_dir
             .as_ref()
             .map(|d| d.join(render_template(&template, &input, "compare", 1, 1)));
-        let (i2, pw, args, dd) = (input.clone(), pw.clone(), args.clone(), common.out_dir.clone());
+        let (i2, pw, args, dd) = (
+            input.clone(),
+            pw.clone(),
+            args.clone(),
+            common.out_dir.clone(),
+        );
         jobs.push(Job {
             label: label(&input),
             outputs: report.iter().cloned().collect(),
             run: Box::new(move || {
                 if !other.is_file() {
-                    bail!("{} has no counterpart in the --against folder", i2.display());
+                    bail!(
+                        "{} has no counterpart in the --against folder",
+                        i2.display()
+                    );
                 }
                 let (text, differs) = compare_files(&i2, &other, &args, dd.as_deref(), &pw)?;
                 if let Some(r) = report {
@@ -434,7 +464,10 @@ fn compare_jobs(
                     std::fs::write(&r, format!("{text}\n"))?;
                 }
                 let line = if differs { "differs" } else { "identical" };
-                Ok(JobOk { line: line.into(), differs })
+                Ok(JobOk {
+                    line: line.into(),
+                    differs,
+                })
             }),
         });
     }
@@ -449,7 +482,11 @@ pub fn batch(op: BatchOp, pw: &Password) -> Result<Vec<String>> {
             let j = merge_jobs(&common, per_folder, pw)?;
             (common, j)
         }
-        BatchOp::Split { common, every, ranges } => {
+        BatchOp::Split {
+            common,
+            every,
+            ranges,
+        } => {
             let j = split_jobs(&common, every, ranges.as_deref(), pw)?;
             (common, j)
         }
@@ -464,7 +501,12 @@ pub fn batch(op: BatchOp, pw: &Password) -> Result<Vec<String>> {
             )?;
             (common, j)
         }
-        BatchOp::Ocr { common, pages, language, engine } => {
+        BatchOp::Ocr {
+            common,
+            pages,
+            language,
+            engine,
+        } => {
             let t = template_or(&common, "{stem}-ocr.pdf")?;
             let engine: Engine = engine.into();
             // Fail once, early, when the engine or the language is missing.
@@ -481,8 +523,20 @@ pub fn batch(op: BatchOp, pw: &Password) -> Result<Vec<String>> {
             )?;
             (common, j)
         }
-        BatchOp::Compare { common, against, visual, dpi, threshold, json } => {
-            let args = CompareArgs { visual, dpi, threshold, json };
+        BatchOp::Compare {
+            common,
+            against,
+            visual,
+            dpi,
+            threshold,
+            json,
+        } => {
+            let args = CompareArgs {
+                visual,
+                dpi,
+                threshold,
+                json,
+            };
             let j = compare_jobs(&common, &against, &args, pw)?;
             (common, j)
         }
@@ -490,5 +544,10 @@ pub fn batch(op: BatchOp, pw: &Password) -> Result<Vec<String>> {
     if jobs.is_empty() {
         bail!("no input files");
     }
-    finish(run_jobs(jobs, common.jobs, common.dry_run, common.overwrite)?)
+    finish(run_jobs(
+        jobs,
+        common.jobs,
+        common.dry_run,
+        common.overwrite,
+    )?)
 }

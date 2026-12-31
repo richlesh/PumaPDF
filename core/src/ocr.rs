@@ -525,7 +525,10 @@ pub mod tesseract {
     }
 
     fn missing() -> Error {
-        ocr_error(format!("the `tesseract` command was not found. {}", install_hint()))
+        ocr_error(format!(
+            "the `tesseract` command was not found. {}",
+            install_hint()
+        ))
     }
 
     /// Where the `tesseract` program is: `PUMAPDF_TESSERACT`, the PATH, or a
@@ -534,7 +537,11 @@ pub mod tesseract {
         if let Some(p) = std::env::var_os("PUMAPDF_TESSERACT") {
             return Some(PathBuf::from(p));
         }
-        let exe = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
+        let exe = if cfg!(windows) {
+            "tesseract.exe"
+        } else {
+            "tesseract"
+        };
         let path = std::env::var_os("PATH").unwrap_or_default();
         let extra = [
             "/opt/homebrew/bin",

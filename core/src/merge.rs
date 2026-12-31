@@ -6,7 +6,9 @@ use crate::{pages, Document, Result};
 /// Why a page order could not be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OrderError {
-    #[error("page {0} is listed twice; a new order uses each page once (use `extract` to copy pages)")]
+    #[error(
+        "page {0} is listed twice; a new order uses each page once (use `extract` to copy pages)"
+    )]
     Duplicate(usize),
     #[error("page {0} is missing from the new order (end the list with `rest` to keep the other pages in place)")]
     Missing(usize),

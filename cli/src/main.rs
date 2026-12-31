@@ -738,7 +738,11 @@ fn run(cli: Cli) -> Result<Vec<String>> {
                         .with_context(|| format!("write {}", path.display()))?;
                     lines.push(format!(
                         "{}; report in {}",
-                        if differs { "The documents differ" } else { "The documents are identical" },
+                        if differs {
+                            "The documents differ"
+                        } else {
+                            "The documents are identical"
+                        },
                         path.display()
                     ));
                 }
@@ -1260,15 +1264,41 @@ mod tests {
         numbered_pdf(2).save(d.path().join("a.pdf")).unwrap();
         numbered_pdf(3).save(d.path().join("b.pdf")).unwrap();
         let out = p(d.path(), "m.pdf");
-        let l = cli(&["merge", &p(d.path(), "b.pdf"), &p(d.path(), "a.pdf"), "-o", &out]).unwrap();
+        let l = cli(&[
+            "merge",
+            &p(d.path(), "b.pdf"),
+            &p(d.path(), "a.pdf"),
+            "-o",
+            &out,
+        ])
+        .unwrap();
         assert!(l[0].starts_with("5 pages from 2"), "{l:?}");
-        assert_eq!(page_numbers(&Document::open(&out).unwrap()), vec![1, 2, 3, 1, 2]);
+        assert_eq!(
+            page_numbers(&Document::open(&out).unwrap()),
+            vec![1, 2, 3, 1, 2]
+        );
         // An existing output is kept unless asked.
         assert!(cli(&["merge", &p(d.path(), "a.pdf"), "-o", &out]).is_err());
         let r = p(d.path(), "r.pdf");
-        cli(&["reorder", &p(d.path(), "b.pdf"), "--order", "3,rest", "-o", &r]).unwrap();
+        cli(&[
+            "reorder",
+            &p(d.path(), "b.pdf"),
+            "--order",
+            "3,rest",
+            "-o",
+            &r,
+        ])
+        .unwrap();
         assert_eq!(page_numbers(&Document::open(&r).unwrap()), vec![3, 1, 2]);
-        assert!(cli(&["reorder", &p(d.path(), "b.pdf"), "--order", "1,2", "-o", &p(d.path(), "x.pdf")]).is_err());
+        assert!(cli(&[
+            "reorder",
+            &p(d.path(), "b.pdf"),
+            "--order",
+            "1,2",
+            "-o",
+            &p(d.path(), "x.pdf")
+        ])
+        .is_err());
     }
 
     #[test]
@@ -1277,14 +1307,20 @@ mod tests {
         numbered_pdf(2).save(d.path().join("a.pdf")).unwrap();
         numbered_pdf(2).save(d.path().join("same.pdf")).unwrap();
         numbered_pdf(3).save(d.path().join("more.pdf")).unwrap();
-        let (a, same, more) = (p(d.path(), "a.pdf"), p(d.path(), "same.pdf"), p(d.path(), "more.pdf"));
+        let (a, same, more) = (
+            p(d.path(), "a.pdf"),
+            p(d.path(), "same.pdf"),
+            p(d.path(), "more.pdf"),
+        );
         assert_eq!(exit_code(cli(&["compare", &a, &same, "--visual"])), 0);
         let r = cli(&["compare", &a, &more]);
         assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
         let rep = p(d.path(), "rep.json");
         let r = cli(&["compare", &a, &more, "--json", "--report", &rep]);
         assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
-        assert!(std::fs::read_to_string(&rep).unwrap().contains("\"identical\":false"));
+        assert!(std::fs::read_to_string(&rep)
+            .unwrap()
+            .contains("\"identical\":false"));
         let diffs = p(d.path(), "diffs");
         let _ = cli(&["compare", &a, &more, "--visual", "--diff-dir", &diffs]);
         assert!(!Path::new(&diffs).exists(), "pages 1-2 render the same");
@@ -1294,19 +1330,66 @@ mod tests {
     fn batch_split_with_template_dry_run_and_jobs() {
         let d = tempfile::tempdir().unwrap();
         for (n, pages) in [("one", 3), ("two", 2)] {
-            numbered_pdf(pages).save(d.path().join(format!("{n}.pdf"))).unwrap();
+            numbered_pdf(pages)
+                .save(d.path().join(format!("{n}.pdf")))
+                .unwrap();
         }
         let out = p(d.path(), "out");
         let glob = p(d.path(), "*.pdf");
-        let l = cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf", "--dry-run"]).unwrap();
-        assert!(l.iter().any(|x| x.contains("one_01.pdf")) && l.last().unwrap().contains("nothing written"), "{l:?}");
+        let l = cli(&[
+            "batch",
+            "split",
+            &glob,
+            "-o",
+            &out,
+            "-e",
+            "2",
+            "-t",
+            "{stem}_{n}.pdf",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(
+            l.iter().any(|x| x.contains("one_01.pdf"))
+                && l.last().unwrap().contains("nothing written"),
+            "{l:?}"
+        );
         assert!(!Path::new(&out).exists());
-        let l = cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf", "-j", "2"]).unwrap();
-        assert!(l.last().unwrap().contains("2 job(s): 2 ok, 0 failed"), "{l:?}");
+        let l = cli(&[
+            "batch",
+            "split",
+            &glob,
+            "-o",
+            &out,
+            "-e",
+            "2",
+            "-t",
+            "{stem}_{n}.pdf",
+            "-j",
+            "2",
+        ])
+        .unwrap();
+        assert!(
+            l.last().unwrap().contains("2 job(s): 2 ok, 0 failed"),
+            "{l:?}"
+        );
         let two = Document::open(d.path().join("out/one_02.pdf")).unwrap();
         assert_eq!(page_numbers(&two), vec![3]);
         // Running it again refuses to overwrite.
-        assert_eq!(exit_code(cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf"])), 1);
+        assert_eq!(
+            exit_code(cli(&[
+                "batch",
+                "split",
+                &glob,
+                "-o",
+                &out,
+                "-e",
+                "2",
+                "-t",
+                "{stem}_{n}.pdf"
+            ])),
+            1
+        );
     }
 
     #[test]
@@ -1323,13 +1406,32 @@ mod tests {
         let other = d.path().join("other");
         std::fs::create_dir(&other).unwrap();
         numbered_pdf(3).save(other.join("good.pdf")).unwrap();
-        let r = cli(&["batch", "compare", &p(d.path(), "good.pdf"), "--against", other.to_str().unwrap(), "-o", &p(d.path(), "rep")]);
+        let r = cli(&[
+            "batch",
+            "compare",
+            &p(d.path(), "good.pdf"),
+            "--against",
+            other.to_str().unwrap(),
+            "-o",
+            &p(d.path(), "rep"),
+        ]);
         assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
         assert!(d.path().join("rep/good-compare.txt").exists());
         // Merge everything good into one file per folder.
-        let r = cli(&["batch", "merge", &p(d.path(), "good.pdf"), &p(d.path(), "o/good-reordered.pdf"), "-o", &p(d.path(), "mm")]).unwrap();
+        let r = cli(&[
+            "batch",
+            "merge",
+            &p(d.path(), "good.pdf"),
+            &p(d.path(), "o/good-reordered.pdf"),
+            "-o",
+            &p(d.path(), "mm"),
+        ])
+        .unwrap();
         assert!(r.last().unwrap().contains("1 ok"), "{r:?}");
-        assert_eq!(page_numbers(&Document::open(d.path().join("mm/merged.pdf")).unwrap()).len(), 4);
+        assert_eq!(
+            page_numbers(&Document::open(d.path().join("mm/merged.pdf")).unwrap()).len(),
+            4
+        );
     }
 
     #[test]

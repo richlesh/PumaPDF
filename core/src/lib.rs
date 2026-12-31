@@ -14,9 +14,9 @@
 //! - [`document`] opens a PDF, renders pages, exports PNGs, and removes or
 //!   extracts pages.
 
+pub mod compare;
 pub mod document;
 pub mod engine;
-pub mod compare;
 pub mod forms;
 pub mod markdown;
 pub mod merge;

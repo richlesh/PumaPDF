@@ -214,7 +214,12 @@ type Slot = Option<(String, Result<JobOk>)>;
 /// Run `jobs` on `threads` threads (0 = number of CPUs). With `dry_run`
 /// nothing runs: the files that would be written are listed. Checks first that
 /// no two jobs write one file and that no output exists (unless `overwrite`).
-pub fn run_jobs(jobs: Vec<Job>, threads: usize, dry_run: bool, overwrite: bool) -> Result<ExitWith> {
+pub fn run_jobs(
+    jobs: Vec<Job>,
+    threads: usize,
+    dry_run: bool,
+    overwrite: bool,
+) -> Result<ExitWith> {
     let mut seen: BTreeMap<&Path, &str> = BTreeMap::new();
     for j in &jobs {
         for o in &j.outputs {
@@ -226,7 +231,10 @@ pub fn run_jobs(jobs: Vec<Job>, threads: usize, dry_run: bool, overwrite: bool) 
                 );
             }
             if o.exists() && !overwrite {
-                bail!("{} already exists (use --overwrite to replace it)", o.display());
+                bail!(
+                    "{} already exists (use --overwrite to replace it)",
+                    o.display()
+                );
             }
         }
     }
@@ -349,13 +357,22 @@ mod tests {
             outputs: vec![],
             run: Box::new(move || {
                 if ok {
-                    Ok(JobOk { line: "fine".into(), differs: false })
+                    Ok(JobOk {
+                        line: "fine".into(),
+                        differs: false,
+                    })
                 } else {
                     bail!("boom")
                 }
             }),
         };
-        let r = run_jobs(vec![mk(true, "a"), mk(false, "b"), mk(true, "c")], 3, false, false).unwrap();
+        let r = run_jobs(
+            vec![mk(true, "a"), mk(false, "b"), mk(true, "c")],
+            3,
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(r.code, EXIT_JOBS_FAILED);
         assert!(r.lines[0].starts_with("ok    a") && r.lines[1].starts_with("FAIL  b: boom"));
         let r = run_jobs(vec![mk(true, "a")], 0, false, false).unwrap();
