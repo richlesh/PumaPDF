@@ -826,6 +826,29 @@ impl Ctl {
         Ok(())
     }
 
+    /// Put the pages in `order` (a permutation, zero-based) as one undo step.
+    fn reorder_pages(&mut self, order: &[usize]) -> pumapdf_core::Result<()> {
+        let Some(doc) = self.doc.clone() else {
+            return Ok(());
+        };
+        {
+            let mut d = doc.lock().unwrap();
+            let new = d.reordered(order)?;
+            *d = new;
+        }
+        self.dirty = true;
+        self.selection.clear();
+        self.selection_changed();
+        // Marks and typed redaction texts are tied to page positions.
+        self.tools_reset();
+        self.snapshot();
+        self.sync_tool_flags();
+        self.reload_pages();
+        self.go_to_page(0);
+        self.set_status("Reordered pages. Save to keep the change.");
+        Ok(())
+    }
+
     fn save_to(&mut self, path: PathBuf) -> bool {
         let Some(doc) = self.doc.clone() else {
             return false;
@@ -909,6 +932,53 @@ fn import_with_dialog(c: &Shared) {
             ctl.remember_dir(first);
         }
         ctl.insert_files(at, &paths);
+    });
+}
+
+/// Pages > Merge PDFs: choose PDFs (in the order chosen), then where to save
+/// the combined file. The open document is not changed.
+fn merge_with_dialog(c: &Shared) {
+    let start = c.borrow().start_dir();
+    let c = c.clone();
+    let _ = slint::spawn_local(async move {
+        let Some(files) = pdf_dialog(start.clone())
+            .set_title("Choose the PDFs to merge, in order")
+            .pick_files()
+            .await
+        else {
+            return;
+        };
+        let files: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        if files.len() < 2 {
+            c.borrow().show_message(
+                "Merge PDFs",
+                "Choose two or more PDFs. To add pages to the open document, use Import.",
+            );
+            return;
+        }
+        let Some(out) = pdf_dialog(start)
+            .set_file_name("merged.pdf")
+            .save_file()
+            .await
+        else {
+            return;
+        };
+        let out = out.path().to_path_buf();
+        let result = files
+            .iter()
+            .map(Document::open)
+            .collect::<pumapdf_core::Result<Vec<_>>>()
+            .and_then(|docs| {
+                let refs: Vec<&Document> = docs.iter().collect();
+                let merged = Document::merge(&refs)?;
+                merged.save(&out)?;
+                Ok(merged.page_count())
+            });
+        let ctl = c.borrow();
+        match result {
+            Ok(n) => ctl.set_status(&format!("Merged {} files ({n} pages) into {}", files.len(), out.display())),
+            Err(e) => ctl.show_message("Could not merge the PDFs", &e.to_string()),
+        }
     });
 }
 
@@ -1094,6 +1164,9 @@ fn show_range_dialog(c: &Shared, op: RangeOp) {
     let current = (ctl.current + 1).to_string();
     let pages = match op {
         RangeOp::ExportImages => ctl.default_range(format!("1-{}", ctl.page_count())),
+        // Selected pages move to the front, the others follow.
+        RangeOp::Reorder if ctl.selection.is_empty() => "reverse".to_string(),
+        RangeOp::Reorder => format!("{},rest", ctl.default_range(String::new())),
         _ => ctl.default_range(current),
     };
     w.set_range_pages(pages.into());
@@ -1113,6 +1186,18 @@ fn range_ok(c: &Shared) {
     let w = c.borrow().window();
     let op = w.get_range_op();
     let count = c.borrow().page_count();
+    if op == RangeOp::Reorder {
+        let order = match pumapdf_core::merge::parse_order(&w.get_range_pages(), count) {
+            Ok(o) => o,
+            Err(e) => return w.set_range_error(e.to_string().into()),
+        };
+        w.set_range_op(RangeOp::None);
+        if let Err(e) = c.borrow_mut().reorder_pages(&order) {
+            c.borrow()
+                .show_message("Could not reorder pages", &e.to_string());
+        }
+        return;
+    }
     let list = match pages::parse_page_ranges(&w.get_range_pages(), count) {
         Ok(l) => l,
         Err(e) => return w.set_range_error(e.to_string().into()),
@@ -1213,7 +1298,7 @@ fn range_ok(c: &Shared) {
                 });
             });
         }
-        RangeOp::None => {}
+        RangeOp::None | RangeOp::Reorder => {}
     }
 }
 
@@ -1582,6 +1667,7 @@ fn wire(w: &MainWindow, c: &Shared) {
         w.set_split_open(true);
     });
     on!(on_split_ok, |c| split_ok(c));
+    on!(on_show_merge, |c| merge_with_dialog(c));
     on!(on_unsaved_save, |c| {
         c.borrow().window().set_show_unsaved(false);
         let after = c.borrow_mut().after_unsaved.take();
@@ -2113,6 +2199,26 @@ mod tests {
         w.invoke_save();
         assert!(!w.get_dirty());
         assert_eq!(page_numbers(&Document::open(&path).unwrap()), vec![1, 4]);
+        drop(c);
+    }
+
+    #[test]
+    fn reordering_pages_is_one_undo_step_and_save_writes_it() {
+        let (w, c, _dir, path) = with_doc(4);
+        w.invoke_show_range_dialog(RangeOp::Reorder);
+        assert_eq!(w.get_range_pages(), "reverse");
+        w.set_range_pages("1,1,2".into());
+        w.invoke_range_ok();
+        assert!(w.get_range_error().contains("twice"), "{}", w.get_range_error());
+        w.set_range_pages("3,rest".into());
+        w.invoke_range_ok();
+        assert_eq!(w.get_range_op(), RangeOp::None);
+        assert!(w.get_dirty());
+        w.invoke_save();
+        assert_eq!(page_numbers(&Document::open(&path).unwrap()), vec![3, 1, 2, 4]);
+        w.invoke_undo();
+        w.invoke_save();
+        assert_eq!(page_numbers(&Document::open(&path).unwrap()), vec![1, 2, 3, 4]);
         drop(c);
     }
 
