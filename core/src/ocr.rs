@@ -141,8 +141,13 @@ impl Document {
     /// Recognize `page` in `language` and add its words as an invisible
     /// text layer. Returns the number of words added.
     pub fn ocr_page(&mut self, page: usize, language: &str) -> Result<usize> {
+        self.ocr_page_with(Engine::System, page, language)
+    }
+
+    /// Like [`Document::ocr_page`] with a chosen engine.
+    pub fn ocr_page_with(&mut self, engine: Engine, page: usize, language: &str) -> Result<usize> {
         let image = self.render_dpi(page, OCR_DPI)?;
-        let words = recognize(&image, language)?;
+        let words = recognize_with(engine, &image, language)?;
         self.add_text_layer(page, &words)?;
         Ok(words.len())
     }
@@ -194,7 +199,6 @@ impl Document {
 }
 
 /// Parse Tesseract's TSV output into words (boxes as fractions of the image).
-#[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
 pub(crate) fn parse_tesseract_tsv(tsv: &str, width: u32, height: u32) -> Vec<OcrWord> {
     let (w, h) = (width.max(1) as f32, height.max(1) as f32);
     tsv.lines()
@@ -454,17 +458,112 @@ mod platform {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
     use super::*;
+
+    pub fn languages() -> Result<Vec<OcrLanguage>> {
+        tesseract::languages()
+    }
+
+    pub fn recognize(image: &RgbaImage, language: &str) -> Result<Vec<OcrWord>> {
+        tesseract::recognize(image, language)
+    }
+}
+
+/// Which engine reads the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Engine {
+    /// The operating system's engine (Tesseract on Linux).
+    #[default]
+    System,
+    /// The `tesseract` command, on any platform.
+    Tesseract,
+}
+
+/// Like [`languages`] for a chosen engine.
+pub fn languages_with(engine: Engine) -> Result<Vec<OcrLanguage>> {
+    if engine == Engine::System {
+        return languages();
+    }
+    let mut langs = tesseract::languages()?;
+    if langs.is_empty() {
+        return Err(ocr_error("Tesseract has no languages installed"));
+    }
+    langs.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(i) = default_index(&langs) {
+        let en = langs.remove(i);
+        langs.insert(0, en);
+    }
+    Ok(langs)
+}
+
+/// Like [`recognize`] for a chosen engine.
+pub fn recognize_with(engine: Engine, image: &RgbaImage, language: &str) -> Result<Vec<OcrWord>> {
+    if engine == Engine::System {
+        return recognize(image, language);
+    }
+    Ok(tesseract::recognize(image, language)?
+        .into_iter()
+        .filter(|w| !w.text.trim().is_empty() && w.right > w.left && w.bottom > w.top)
+        .collect())
+}
+
+/// The `tesseract` command line tool: detection, languages, recognition.
+pub mod tesseract {
+    use super::*;
+    use std::path::PathBuf;
     use std::process::Command;
 
+    /// How to install Tesseract on this system.
+    pub fn install_hint() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "Install it with Homebrew: `brew install tesseract` (and `brew install tesseract-lang` for more languages)."
+        } else if cfg!(target_os = "windows") {
+            "Install it from https://github.com/UB-Mannheim/tesseract/wiki and add it to PATH."
+        } else {
+            "Install it with your package manager, for example `sudo apt install tesseract-ocr` \
+             (add `tesseract-ocr-fra` and so on for more languages)."
+        }
+    }
+
     fn missing() -> Error {
-        ocr_error(
-            "OCR needs Tesseract. Install it with your package manager, for example \
-             `sudo apt install tesseract-ocr` (add `tesseract-ocr-fra` and so on for more languages).",
-        )
+        ocr_error(format!("the `tesseract` command was not found. {}", install_hint()))
+    }
+
+    /// Where the `tesseract` program is: `PUMAPDF_TESSERACT`, the PATH, or a
+    /// usual install folder (apps started from a desktop have a short PATH).
+    pub fn find() -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("PUMAPDF_TESSERACT") {
+            return Some(PathBuf::from(p));
+        }
+        let exe = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let extra = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "C:\\Program Files\\Tesseract-OCR",
+        ]
+        .map(PathBuf::from);
+        std::env::split_paths(&path)
+            .chain(extra)
+            .map(|d| d.join(exe))
+            .find(|p| p.is_file())
+    }
+
+    /// The program, or an error with the install hint.
+    fn program() -> Result<PathBuf> {
+        find().ok_or_else(missing)
+    }
+
+    /// The first line of `tesseract --version`, if it is installed.
+    pub fn version() -> Option<String> {
+        let out = Command::new(find()?).arg("--version").output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        text.lines().next().map(|l| l.trim().to_string())
     }
 
     pub fn languages() -> Result<Vec<OcrLanguage>> {
-        let out = Command::new("tesseract")
+        let out = Command::new(program()?)
             .arg("--list-langs")
             .output()
             .map_err(|_| missing())?;
@@ -487,7 +586,7 @@ mod platform {
         image::DynamicImage::ImageRgba8(image.clone())
             .to_rgb8()
             .save_with_format(&png, image::ImageFormat::Png)?;
-        let out = Command::new("tesseract")
+        let out = Command::new(program()?)
             .arg(&png)
             .arg("stdout")
             .args(["-l", language, "tsv"])
@@ -575,5 +674,29 @@ mod tests {
         let after = scan.render(0, 1.0).unwrap();
         let dark = |i: &RgbaImage| i.pixels().filter(|p| p.0[0] < 128).count() as i64;
         assert!((dark(&before) - dark(&after)).abs() < dark(&before) / 10 + 20);
+    }
+
+    /// The Tesseract engine works on every platform when the command exists,
+    /// and says how to install it when it does not.
+    #[test]
+    fn tesseract_engine_reads_a_page_or_explains() {
+        let langs = match languages_with(Engine::Tesseract) {
+            Ok(l) => l,
+            Err(e) => {
+                assert!(e.to_string().contains("tesseract"), "{e}");
+                eprintln!("no tesseract here; skipped");
+                return;
+            }
+        };
+        assert!(tesseract::version().is_some());
+        let picture = numbered_pdf(1).render_dpi(0, OCR_DPI).unwrap();
+        let mut scan = Document::new_empty().unwrap();
+        scan.insert_image_page(0, &image::DynamicImage::ImageRgba8(picture), (612.0, 792.0))
+            .unwrap();
+        let n = scan
+            .ocr_page_with(Engine::Tesseract, 0, &langs[0].code)
+            .unwrap();
+        assert!(n >= 2, "words: {n}");
+        assert!(scan.page_text(0).unwrap().contains("Page"));
     }
 }

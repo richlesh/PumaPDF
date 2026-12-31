@@ -12,8 +12,7 @@ description = "PDF engine for PumaPDF: rendering, image export, page editing and
 thiserror.workspace = true
 image.workspace = true
 pdfium-render.workspace = true
-
-[target.'cfg(not(windows))'.dependencies]
+# Tesseract OCR hands pages to the `tesseract` command through a temp file.
 tempfile.workspace = true
 
 # OCR on macOS: the Vision framework.
