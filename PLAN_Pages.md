@@ -45,16 +45,16 @@ Do not touch the user's untracked demo files in the main checkout.
   minimal dialogs reusing the range dialog where possible.
 
 ## Tasks
-- [ ] Plan committed
-- [ ] core: merge + reorder + tests
-- [ ] core: compare (text diff, visual diff, report) + tests
-- [ ] core/ocr: engine selection, tesseract detection/hint + tests
-- [ ] cli: merge, reorder, compare, ocr --engine
-- [ ] cli: batch (inputs expansion, template, jobs, dry-run, exit codes) + tests
-- [ ] gui: merge/split/reorder wiring
-- [ ] docs: README + UserGuide
-- [ ] version bump 1.2.0 (own commit)
-- [ ] build, clippy, tests; final PLAN copied back
+- [x] Plan committed
+- [x] core: merge + reorder + tests
+- [x] core: compare (text diff, visual diff, report) + tests
+- [x] core/ocr: engine selection, tesseract detection/hint + tests
+- [x] cli: merge, reorder, compare, ocr --engine
+- [x] cli: batch (inputs expansion, template, jobs, dry-run, exit codes) + tests
+- [x] gui: Pages > Reorder Pages…, Merge PDFs into New File… (Split and drag-reorder already existed)
+- [x] docs: README + UserGuide
+- [x] version bump 1.2.0 (own commit)
+- [x] build, clippy, tests; final PLAN copied back
 
 ## Verification
 `PUMAPDF_PDFIUM_DIR=<repo>/vendor/pdfium/mac-arm64 cargo test --workspace`, clippy,
@@ -68,3 +68,16 @@ manual CLI runs on generated PDFs, tesseract (/opt/homebrew/bin) present here.
 ## Restart notes
 - Worktree: $KIROCREW_SCRATCH/pp-120 (/Users/rich/.kiro/crew/scratch/8c91e018/pp-120), branch `1.2.0`, base main (e65974f).
 - Build: `export PUMAPDF_PDFIUM_DIR="$GC/PumaPDF/vendor/pdfium/mac-arm64"; cargo build -p pumapdf-cli`
+
+## Outcome
+- Done: core `merge.rs` (merge, reordered, parse_order), `compare.rs` (line diff,
+  pixel diff, text/JSON report), `ocr::tesseract` + `Engine` (tesseract on every
+  platform, detection, install hint); CLI `merge`, `reorder`, `compare`,
+  `ocr --engine`, `batch merge|split|reorder|ocr|compare`; GUI menu items;
+  docs; version 1.2.0. Files: cli/src/jobs.rs, cli/src/ops.rs.
+- Exit codes: 0 ok, 1 error, 2 usage, 3 batch job failed, 4 compare differs.
+- Untested: Windows/Linux builds, Windows tesseract path, GUI merge dialog
+  (native file dialogs; only reorder is covered by the UI harness).
+- Notes: `tempfile` is now a normal core dependency on Windows too (needed by
+  the tesseract path); merge/reorder drop bookmarks and document properties
+  (PDFium page copy).
