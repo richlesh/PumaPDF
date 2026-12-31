@@ -4,7 +4,7 @@ A cross-platform PDF viewer and page editor from Glowing Cat Software, built
 with Rust, [Slint](https://slint.dev) and [PDFium](https://pdfium.googlesource.com/pdfium/)
 (through [pdfium-render](https://github.com/ajrcarey/pdfium-render)).
 
-Version 1.1.1. Each PDF opens in its own window, with page thumbnails, a
+Version 1.2.0. Each PDF opens in its own window, with page thumbnails, a
 contact sheet, zoom and Undo/Redo for every edit.
 
 - **Pages**: insert PDFs and images (PNG, JPEG, TIFF, JPEG 2000, and HEIC on
@@ -87,7 +87,7 @@ builds Linux x64 and ARM64 (`.deb`, `.rpm`, `.tar.gz`; ARM64 on GitHub's
 `ubuntu-22.04-arm` runner), macOS ARM64 (signed
 and notarized `.dmg`) and Windows x64 and ARM64 (signed Inno Setup
 installer), each with its PDFium library. Run it from the Actions tab with a
-version number such as `1.1.1`, or push a tag such as `1.1.1`. The secrets are the same as
+version number such as `1.2.0`, or push a tag such as `1.2.0`. The secrets are the same as
 CompareCaracal's: `LICENSE_SALT`, the `APPLE_*` signing and notarization
 secrets, and the `AZURE_*` Trusted Signing secrets.
 
