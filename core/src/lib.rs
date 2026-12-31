@@ -9,13 +9,17 @@
 //! - [`markdown`] rebuilds headings, paragraphs, lists, tables and images as Markdown.
 //! - [`tables`] finds ruled and borderless tables on a page.
 //! - [`textbundle`] writes Markdown and its images as a `.textbundle` folder.
+//! - [`merge`] joins documents and reorders pages.
+//! - [`compare`] diffs two documents: text per page and rendered pixels.
 //! - [`document`] opens a PDF, renders pages, exports PNGs, and removes or
 //!   extracts pages.
 
 pub mod document;
 pub mod engine;
+pub mod compare;
 pub mod forms;
 pub mod markdown;
+pub mod merge;
 pub mod objects;
 pub mod ocr;
 pub mod pages;
@@ -57,6 +61,8 @@ pub enum Error {
     BundleExists(std::path::PathBuf),
     #[error("image error: {0}")]
     Image(#[from] image::ImageError),
+    #[error(transparent)]
+    Order(#[from] merge::OrderError),
     #[error("OCR: {0}")]
     Ocr(String),
     #[error("no form field named {0:?}")]
