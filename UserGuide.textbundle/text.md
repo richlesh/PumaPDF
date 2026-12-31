@@ -152,6 +152,14 @@ Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on (`.
 
 The parts are saved as `<document>-part01.pdf`, `<document>-part02.pdf` and so on. The open document is not changed.
 
+### Reordering Pages
+
+Choose **Pages > Reorder Pages…** and type the new order, using every page once: `3,1,2`, `4-6,1-3` or `reverse`. The word `rest` stands for the pages you did not name, so `5,rest` moves page 5 to the front. With pages selected, the box starts with `<selection>,rest`. You can also drag thumbnails. Reordering is one undo step; save to keep it.
+
+### Merging PDFs
+
+**Pages > Merge PDFs into New File…** asks for two or more PDFs (they are joined in the order chosen) and where to save the result. The open document is not changed. To add files to the open document, use **Pages > Import**.
+
 ### Extracting Pages to a New PDF
 
 Choose **Pages > Extract Pages to New PDF…**, enter the pages and choose where to save. The pages are copied in the order you give, so `3,1` puts page 3 first, and a page can be listed more than once. The open document is not changed.
@@ -375,6 +383,41 @@ pumapdf markdown report.pdf                   # report.textbundle next to the PD
 
 Add `--password <password>` for an encrypted PDF. Run `pumapdf <command> --help` for every option.
 
+### Merging, Reordering and Comparing from the Command Line
+
+```bash
+pumapdf merge a.pdf b.pdf scans/ "parts/*.pdf" -o all.pdf   # files, folders (their PDFs) and globs, in order
+pumapdf reorder report.pdf --order "3,rest" -o out.pdf       # page 3 first; or --order reverse
+pumapdf compare old.pdf new.pdf                              # text diff per page
+pumapdf compare old.pdf new.pdf --visual --diff-dir diffs    # also pixel diff; PNGs of differing pages
+pumapdf compare old.pdf new.pdf --json --report diff.json
+```
+
+Output files that exist are kept unless you add `--overwrite`. `compare` exits with 4 when the documents differ and 0 when they match. `--visual` renders both files (`--dpi`, default 72) and counts pixels whose color differs by more than `--threshold` (default 16 of 255); the diff pictures show changes in red over a faded copy of the first file. Text is compared line by line after collapsing white space.
+
+### Batch Operations from the Command Line
+
+`pumapdf batch <merge|split|reorder|ocr|compare>` applies one operation to many files. Inputs are files, folders (the PDFs directly in them) or globs such as `"scans/**/*.pdf"`.
+
+```bash
+pumapdf batch split inbox/ -o out -e 10 -t "{stem}_{n}.pdf" --jobs 4
+pumapdf batch reorder "*.pdf" --order reverse -o reversed --dry-run
+pumapdf batch ocr scans/ -o searchable --engine tesseract -j 0
+pumapdf batch merge parts/ -o out -t "{op}-all.pdf"          # all inputs into one file
+pumapdf batch merge books/ --per-folder                      # one <folder>-merged.pdf per folder
+pumapdf batch compare new/ --against old/ -o reports --visual
+```
+
+| Option | Meaning |
+|--------|---------|
+| `-o`, `--out-dir` | Folder for the results (default: next to each input) |
+| `-t`, `--template` | Output name: `{stem}`, `{name}`, `{n}` (part number) and `{op}`; defaults are `{stem}-part{n}.pdf`, `{stem}-reordered.pdf`, `{stem}-ocr.pdf`, `merged.pdf` and `{stem}-compare.txt` |
+| `-j`, `--jobs` | Files processed at once; 0 means one per CPU (default 1) |
+| `--dry-run` | List the files that would be written and stop |
+| `--overwrite` | Replace existing outputs |
+
+Before anything runs, the batch checks that no two jobs write the same file and that no output exists. Exit codes: 0 all done, 1 an error before any job ran (bad input, name clash, missing OCR engine), 2 bad command line, 3 one or more jobs failed (the others still finish), 4 `compare` found differences. PDFium takes one call at a time, so `--jobs` speeds up OCR (the engine runs outside) more than page edits.
+
 ### Redacting from the Command Line
 
 `pumapdf redact` removes content for good: text, image pixels and vector shapes under the chosen areas are deleted from the page, and a black bar is drawn in their place. A redaction that only lays a black box over the text leaves the text in the file; this one does not.
@@ -438,7 +481,10 @@ pumapdf ocr scan.pdf -o searchable.pdf -p 2-5 -l fr-FR
 | `-o`, `--output` | The PDF to write |
 | `-p`, `--pages` | Pages to recognize (default: all); pages with text are skipped |
 | `-l`, `--language` | A language code from `--languages` (default: English) |
+| `--engine` | `system` (default: Apple Vision, Windows OCR, Tesseract on Linux) or `tesseract` (the `tesseract` command on any platform) |
 | `--languages` | List the languages and stop |
+
+If `tesseract` is not found (on the PATH, in `/opt/homebrew/bin`, `/usr/local/bin`, or at `PUMAPDF_TESSERACT`), the error says how to install it, for example `brew install tesseract` on macOS or `sudo apt install tesseract-ocr` on Linux.
 
 ### Forms, Text and Signature Images from the Command Line
 

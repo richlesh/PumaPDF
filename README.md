@@ -10,13 +10,16 @@ contact sheet, zoom and Undo/Redo for every edit.
 - **Pages**: insert PDFs and images (PNG, JPEG, TIFF, JPEG 2000, and HEIC on
   macOS) by dragging them onto the thumbnails or with Pages > Import; reorder
   pages by dragging thumbnails or in the contact sheet; rotate, remove,
-  extract and split pages; start a new document from scratch.
+  extract and split pages; Pages > Reorder Pages by typing an order; merge
+  PDFs into a new file with Pages > Merge PDFs; start a new document from
+  scratch.
 - **Text**: select with a rectangle or line by line, copy, and find.
 - **OCR**: recognize the text of scanned pages with the system's engine
   (Apple Vision on macOS, Windows OCR, Tesseract on Linux) and add it as an
   invisible text layer, so scans become selectable and searchable. It runs
   in the background and tells you when it is done. Language choice, English
-  by default; also `pumapdf ocr`.
+  by default; also `pumapdf ocr`, which can use the `tesseract` command on
+  any platform (`--engine tesseract`).
 - **Editing**: add text and signature images, then move, edit, cut, copy,
   paste or delete them in Select Object mode; fill in forms.
 - **Redaction**: mark areas or lines of text as gray boxes (undoable), then
@@ -26,8 +29,11 @@ contact sheet, zoom and Undo/Redo for every edit.
   AI tools (clean-up, tables, formulas, OCR of scans).
 - **Protected PDFs**: open with the password; saving keeps it.
 
-The `pumapdf` command-line tool covers the page tools, text and Markdown
-export, OCR, forms, printing and redaction. See the [User Guide](UserGuide.textbundle/text.md)
+The `pumapdf` command-line tool covers the page tools (`merge`, `split`,
+`reorder`, `extract`, `remove`), `compare`, OCR, text and Markdown export,
+forms, printing and redaction, and `pumapdf batch merge|split|reorder|ocr|compare`
+for whole folders (globs, an output folder and name template, `--jobs`,
+`--dry-run`, exit codes). See the [User Guide](UserGuide.textbundle/text.md)
 and [PLAN.md](PLAN.md).
 
 | Crate | Use |
