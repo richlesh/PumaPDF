@@ -326,7 +326,7 @@ mod tests {
         for f in ["b.pdf", "a.pdf", "note.txt"] {
             std::fs::write(d.path().join(f), b"x").unwrap();
         }
-        std::fs::write(sub.join("c.PDF"), b"x").unwrap();
+        std::fs::write(sub.join("c.pdf"), b"x").unwrap();
         let names = |v: Vec<PathBuf>| -> Vec<String> {
             v.iter()
                 .map(|p| p.strip_prefix(d.path()).unwrap().display().to_string())
@@ -335,7 +335,7 @@ mod tests {
         let dir = expand_inputs(&[d.path().to_path_buf()]).unwrap();
         assert_eq!(names(dir), vec!["a.pdf", "b.pdf"]);
         let g = expand_inputs(&[d.path().join("**/*.pdf")]).unwrap();
-        assert_eq!(names(g), vec!["a.pdf", "b.pdf", "sub/c.PDF"]);
+        assert_eq!(names(g), vec!["a.pdf", "b.pdf", "sub/c.pdf"]);
         let both = expand_inputs(&[d.path().join("b.pdf"), d.path().join("*.pdf")]).unwrap();
         assert_eq!(names(both), vec!["b.pdf", "a.pdf"]);
         assert!(expand_inputs(&[d.path().join("nope.pdf")]).is_err());

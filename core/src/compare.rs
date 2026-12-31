@@ -92,7 +92,7 @@ impl PageDiff {
         self.in_a
             && self.in_b
             && self.text_equal()
-            && self.visual.as_ref().is_none_or(VisualDiff::identical)
+            && self.visual.as_ref().map_or(true, VisualDiff::identical)
     }
 }
 
