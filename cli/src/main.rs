@@ -3,6 +3,9 @@
 //!
 //! Page ranges are one-based and comma separated, such as `1-3,5,8-`.
 
+mod jobs;
+mod ops;
+
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use clap::{Parser, Subcommand};
@@ -97,6 +100,61 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Join PDFs into one, in the order given. Inputs may be files, folders or globs.
+    Merge {
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Replace the output if it exists.
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Write a PDF with its pages in a new order.
+    ///
+    /// ORDER is `reverse` or a page list that uses every page once, such as
+    /// `3,1,2` or `4-6,1-3`; `rest` stands for the pages not named.
+    Reorder {
+        input: PathBuf,
+        #[arg(long)]
+        order: String,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Compare two PDFs: a text diff for each page, and with --visual a
+    /// pixel diff of the rendered pages. Exit code 4 when they differ.
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        /// Also render both documents and compare the pixels.
+        #[arg(long)]
+        visual: bool,
+        /// Resolution of the visual comparison.
+        #[arg(long, default_value_t = 72.0)]
+        dpi: f32,
+        /// A pixel differs when a color channel differs by more than this (0-255).
+        #[arg(long, default_value_t = 16)]
+        threshold: u8,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write the report to this file instead of printing it.
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Folder for a picture of every visually different page (needs --visual).
+        #[arg(long, requires = "visual")]
+        diff_dir: Option<PathBuf>,
+    },
+    /// Run merge, split, reorder, ocr or compare on many files at once.
+    ///
+    /// Exit codes: 0 ok, 1 error before any job ran, 2 bad command line,
+    /// 3 one or more jobs failed, 4 compare found differences.
+    Batch {
+        #[command(subcommand)]
+        op: ops::BatchOp,
+    },
     /// Send one short prompt to the AI service to check the setup.
     ///
     /// Reads PUMAPDF_AI_PROVIDER (openai, anthropic, ollama), PUMAPDF_AI_BASE_URL,
@@ -190,6 +248,9 @@ enum Command {
         /// Language code from --languages (default: English).
         #[arg(short, long)]
         language: Option<String>,
+        /// OCR engine: the system's own, or the `tesseract` command.
+        #[arg(long, value_enum, default_value = "system")]
+        engine: ops::EngineArg,
         /// List the languages the OCR engine reads, and stop.
         #[arg(long)]
         languages: bool,
@@ -594,48 +655,104 @@ fn run(cli: Cli) -> Result<Vec<String>> {
             output,
             pages: spec,
             language,
+            engine,
             languages,
         } => {
             use pumapdf_core::ocr;
-            let langs = ocr::languages()?;
+            let engine: ocr::Engine = engine.into();
             if languages {
-                lines.push(format!("{} languages:", ocr::engine_name()));
+                let langs = ocr::languages_with(engine)?;
+                let name = if engine == ocr::Engine::Tesseract {
+                    "Tesseract"
+                } else {
+                    ocr::engine_name()
+                };
+                lines.push(format!("{name} languages:"));
                 lines.extend(langs.iter().map(|l| format!("{}\t{}", l.code, l.name)));
                 return Ok(lines);
             }
             let (Some(input), Some(output)) = (input, output) else {
                 return Err(anyhow::anyhow!("give the input PDF and -o OUTPUT"));
             };
-            let lang = match language {
-                Some(code) => langs
-                    .iter()
-                    .find(|l| l.code.eq_ignore_ascii_case(&code))
-                    .map(|l| l.code.clone())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("{code:?} is not an OCR language here; see --languages")
-                    })?,
-                None => langs[ocr::default_index(&langs).unwrap_or(0)].code.clone(),
-            };
-            let mut doc = open(&input)?;
-            let pages = pages::parse_page_ranges(&spec, doc.page_count())?;
-            let (mut done, mut words) = (0, 0);
-            for &p in &pages {
-                if doc.text_char_count(p)? >= ocr::TEXT_PAGE_CHARS {
-                    continue;
-                }
-                let n = doc.ocr_page(p, &lang)?;
-                if n > 0 {
-                    done += 1;
-                    words += n;
-                }
-            }
-            doc.save(&output)?;
+            let lang = ops::resolve_language(engine, language.as_deref())?;
+            let (words, done, total) =
+                ops::ocr_file(&input, &output, &spec, engine, &lang, &cli.password)?;
             lines.push(format!(
-                "{words} words on {done} of {} pages; {}",
-                pages.len(),
+                "{words} words on {done} of {total} pages; {}",
                 output.display()
             ));
         }
+        Command::Merge {
+            inputs,
+            output,
+            overwrite,
+        } => {
+            anyhow::ensure!(
+                overwrite || !output.exists(),
+                "{} already exists (use --overwrite to replace it)",
+                output.display()
+            );
+            let files = jobs::expand_inputs(&inputs)?;
+            let pages = ops::merge_files(&files, &output, &cli.password)?;
+            lines.push(format!(
+                "{pages} pages from {} file(s); {}",
+                files.len(),
+                output.display()
+            ));
+        }
+        Command::Reorder {
+            input,
+            order,
+            output,
+            overwrite,
+        } => {
+            anyhow::ensure!(
+                overwrite || !output.exists(),
+                "{} already exists (use --overwrite to replace it)",
+                output.display()
+            );
+            ops::reorder_file(&input, &order, &output, &cli.password)?;
+            lines.push(output.display().to_string());
+        }
+        Command::Compare {
+            a,
+            b,
+            visual,
+            dpi,
+            threshold,
+            json,
+            report,
+            diff_dir,
+        } => {
+            let args = ops::CompareArgs {
+                visual,
+                dpi,
+                threshold,
+                json,
+            };
+            let (text, differs) =
+                ops::compare_files(&a, &b, &args, diff_dir.as_deref(), &cli.password)?;
+            match report {
+                Some(path) => {
+                    std::fs::write(&path, format!("{text}\n"))
+                        .with_context(|| format!("write {}", path.display()))?;
+                    lines.push(format!(
+                        "{}; report in {}",
+                        if differs { "The documents differ" } else { "The documents are identical" },
+                        path.display()
+                    ));
+                }
+                None => lines.push(text),
+            }
+            if differs {
+                return Err(jobs::ExitWith {
+                    code: jobs::EXIT_DIFFERENT,
+                    lines,
+                }
+                .into());
+            }
+        }
+        Command::Batch { op } => return ops::batch(op, &cli.password),
         Command::AddImage {
             input,
             output,
@@ -704,6 +821,12 @@ fn main() {
     match run(Cli::parse()) {
         Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
         Err(e) => {
+            // Batch and compare print their report, then exit with their code.
+            if let Some(x) = e.downcast_ref::<jobs::ExitWith>() {
+                x.lines.iter().for_each(|l| println!("{l}"));
+                eprintln!("pumapdf: {x}");
+                std::process::exit(x.code);
+            }
             eprintln!("pumapdf: {e:#}");
             std::process::exit(1);
         }
@@ -1118,5 +1241,105 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = cli(&["remove", &sample(dir.path(), 2), "-p", "5"]).unwrap_err();
         assert!(err.to_string().contains("out of range"), "{err}");
+    }
+
+    fn exit_code(r: Result<Vec<String>>) -> i32 {
+        match r {
+            Ok(_) => 0,
+            Err(e) => e.downcast_ref::<jobs::ExitWith>().map_or(1, |x| x.code),
+        }
+    }
+
+    fn p(dir: &Path, name: &str) -> String {
+        dir.join(name).to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn merge_and_reorder() {
+        let d = tempfile::tempdir().unwrap();
+        numbered_pdf(2).save(d.path().join("a.pdf")).unwrap();
+        numbered_pdf(3).save(d.path().join("b.pdf")).unwrap();
+        let out = p(d.path(), "m.pdf");
+        let l = cli(&["merge", &p(d.path(), "b.pdf"), &p(d.path(), "a.pdf"), "-o", &out]).unwrap();
+        assert!(l[0].starts_with("5 pages from 2"), "{l:?}");
+        assert_eq!(page_numbers(&Document::open(&out).unwrap()), vec![1, 2, 3, 1, 2]);
+        // An existing output is kept unless asked.
+        assert!(cli(&["merge", &p(d.path(), "a.pdf"), "-o", &out]).is_err());
+        let r = p(d.path(), "r.pdf");
+        cli(&["reorder", &p(d.path(), "b.pdf"), "--order", "3,rest", "-o", &r]).unwrap();
+        assert_eq!(page_numbers(&Document::open(&r).unwrap()), vec![3, 1, 2]);
+        assert!(cli(&["reorder", &p(d.path(), "b.pdf"), "--order", "1,2", "-o", &p(d.path(), "x.pdf")]).is_err());
+    }
+
+    #[test]
+    fn compare_exit_codes_and_report() {
+        let d = tempfile::tempdir().unwrap();
+        numbered_pdf(2).save(d.path().join("a.pdf")).unwrap();
+        numbered_pdf(2).save(d.path().join("same.pdf")).unwrap();
+        numbered_pdf(3).save(d.path().join("more.pdf")).unwrap();
+        let (a, same, more) = (p(d.path(), "a.pdf"), p(d.path(), "same.pdf"), p(d.path(), "more.pdf"));
+        assert_eq!(exit_code(cli(&["compare", &a, &same, "--visual"])), 0);
+        let r = cli(&["compare", &a, &more]);
+        assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
+        let rep = p(d.path(), "rep.json");
+        let r = cli(&["compare", &a, &more, "--json", "--report", &rep]);
+        assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
+        assert!(std::fs::read_to_string(&rep).unwrap().contains("\"identical\":false"));
+        let diffs = p(d.path(), "diffs");
+        let _ = cli(&["compare", &a, &more, "--visual", "--diff-dir", &diffs]);
+        assert!(!Path::new(&diffs).exists(), "pages 1-2 render the same");
+    }
+
+    #[test]
+    fn batch_split_with_template_dry_run_and_jobs() {
+        let d = tempfile::tempdir().unwrap();
+        for (n, pages) in [("one", 3), ("two", 2)] {
+            numbered_pdf(pages).save(d.path().join(format!("{n}.pdf"))).unwrap();
+        }
+        let out = p(d.path(), "out");
+        let glob = p(d.path(), "*.pdf");
+        let l = cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf", "--dry-run"]).unwrap();
+        assert!(l.iter().any(|x| x.contains("one_01.pdf")) && l.last().unwrap().contains("nothing written"), "{l:?}");
+        assert!(!Path::new(&out).exists());
+        let l = cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf", "-j", "2"]).unwrap();
+        assert!(l.last().unwrap().contains("2 job(s): 2 ok, 0 failed"), "{l:?}");
+        let two = Document::open(d.path().join("out/one_02.pdf")).unwrap();
+        assert_eq!(page_numbers(&two), vec![3]);
+        // Running it again refuses to overwrite.
+        assert_eq!(exit_code(cli(&["batch", "split", &glob, "-o", &out, "-e", "2", "-t", "{stem}_{n}.pdf"])), 1);
+    }
+
+    #[test]
+    fn batch_failures_and_compare_use_their_exit_codes() {
+        let d = tempfile::tempdir().unwrap();
+        numbered_pdf(2).save(d.path().join("good.pdf")).unwrap();
+        std::fs::write(d.path().join("bad.pdf"), b"not a pdf").unwrap();
+        let glob = p(d.path(), "*.pdf");
+        let out = p(d.path(), "o");
+        let r = cli(&["batch", "reorder", &glob, "--order", "reverse", "-o", &out]);
+        assert_eq!(exit_code(r), jobs::EXIT_JOBS_FAILED);
+        assert!(Path::new(&d.path().join("o/good-reordered.pdf")).exists());
+        // Compare a folder against a changed copy.
+        let other = d.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        numbered_pdf(3).save(other.join("good.pdf")).unwrap();
+        let r = cli(&["batch", "compare", &p(d.path(), "good.pdf"), "--against", other.to_str().unwrap(), "-o", &p(d.path(), "rep")]);
+        assert_eq!(exit_code(r), jobs::EXIT_DIFFERENT);
+        assert!(d.path().join("rep/good-compare.txt").exists());
+        // Merge everything good into one file per folder.
+        let r = cli(&["batch", "merge", &p(d.path(), "good.pdf"), &p(d.path(), "o/good-reordered.pdf"), "-o", &p(d.path(), "mm")]).unwrap();
+        assert!(r.last().unwrap().contains("1 ok"), "{r:?}");
+        assert_eq!(page_numbers(&Document::open(d.path().join("mm/merged.pdf")).unwrap()).len(), 4);
+    }
+
+    #[test]
+    fn ocr_with_tesseract_engine() {
+        if pumapdf_core::ocr::tesseract::find().is_none() {
+            let e = cli(&["ocr", "--languages", "--engine", "tesseract"]).unwrap_err();
+            assert!(e.to_string().contains("tesseract"), "{e}");
+            return;
+        }
+        let l = cli(&["ocr", "--languages", "--engine", "tesseract"]).unwrap();
+        assert!(l.len() > 1, "{l:?}");
     }
 }
