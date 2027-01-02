@@ -12,6 +12,9 @@ pub enum Provider {
     OpenAiCompatible,
     /// `POST {base}/v1/messages`.
     Anthropic,
+    /// Runs the `kiro-cli` program in headless mode. No HTTP; `base_url` is unused.
+    #[serde(alias = "kiro")]
+    KiroCli,
 }
 
 impl Provider {
@@ -19,6 +22,7 @@ impl Provider {
         match self {
             Provider::OpenAiCompatible => "https://api.openai.com/v1",
             Provider::Anthropic => "https://api.anthropic.com",
+            Provider::KiroCli => "",
         }
     }
 
@@ -26,6 +30,8 @@ impl Provider {
         match self {
             Provider::OpenAiCompatible => "gpt-4o-mini",
             Provider::Anthropic => "claude-3-5-haiku-latest",
+            // Empty: kiro-cli picks its own default model.
+            Provider::KiroCli => "",
         }
     }
 
@@ -36,6 +42,7 @@ impl Provider {
         match self {
             Provider::OpenAiCompatible => ["PUMAPDF_AI_KEY", "OPENAI_API_KEY"],
             Provider::Anthropic => ["PUMAPDF_AI_KEY", "ANTHROPIC_API_KEY"],
+            Provider::KiroCli => ["PUMAPDF_AI_KEY", "KIRO_API_KEY"],
         }
     }
 }
@@ -49,6 +56,8 @@ pub struct AiConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    /// Path to `kiro-cli` (Kiro CLI only). Empty means find it automatically.
+    pub cli_path: String,
     /// Whole-request timeout in seconds.
     pub timeout_secs: u64,
 }
@@ -60,6 +69,7 @@ impl Default for AiConfig {
             base_url: String::new(),
             model: String::new(),
             api_key: String::new(),
+            cli_path: String::new(),
             timeout_secs: 120,
         }
     }
@@ -78,6 +88,7 @@ impl fmt::Debug for AiConfig {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("api_key", &key)
+            .field("cli_path", &self.cli_path)
             .field("timeout_secs", &self.timeout_secs)
             .finish()
     }
@@ -122,7 +133,7 @@ impl AiConfig {
             .unwrap_or_default()
     }
 
-    /// Settings from `PUMAPDF_AI_PROVIDER` (`openai` | `anthropic` | `ollama`),
+    /// Settings from `PUMAPDF_AI_PROVIDER` (`openai` | `anthropic` | `ollama` | `kiro`),
     /// `PUMAPDF_AI_BASE_URL` and `PUMAPDF_AI_MODEL`. Unset variables keep the defaults.
     pub fn from_env() -> Result<Self, String> {
         Self::from_env_with(|n| std::env::var(n).ok())
@@ -140,9 +151,10 @@ impl AiConfig {
                 "openai" | "openai_compatible" => {}
                 "ollama" => c.base_url = Provider::OLLAMA_BASE_URL.into(),
                 "anthropic" => c.provider = Provider::Anthropic,
+                "kiro" | "kiro-cli" | "kiro_cli" => c.provider = Provider::KiroCli,
                 other => {
                     return Err(format!(
-                        "unknown PUMAPDF_AI_PROVIDER '{other}' (openai, anthropic, ollama)"
+                        "unknown PUMAPDF_AI_PROVIDER '{other}' (openai, anthropic, ollama, kiro)"
                     ))
                 }
             }
@@ -203,5 +215,11 @@ mod tests {
         assert_eq!(c.base_url, "http://localhost:11434/v1");
         assert_eq!(c.model, "llava");
         assert!(AiConfig::from_env_with(|_| Some("bogus".into())).is_err());
+        let c = AiConfig::from_env_with(|n| (n == "PUMAPDF_AI_PROVIDER").then(|| "kiro".into()))
+            .unwrap();
+        assert_eq!(c.provider, Provider::KiroCli);
+        assert_eq!(c.effective_model(), "");
+        let c: AiConfig = serde_json::from_str(r#"{"provider":"kiro_cli"}"#).unwrap();
+        assert_eq!(c.provider, Provider::KiroCli);
     }
 }

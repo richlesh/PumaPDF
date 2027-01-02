@@ -13,6 +13,8 @@ mod license;
 mod license_mgr;
 #[cfg(target_os = "macos")]
 mod macos_menu;
+#[cfg(target_os = "macos")]
+mod open_macos;
 mod render;
 
 fn main() -> Result<(), slint::PlatformError> {

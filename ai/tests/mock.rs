@@ -109,6 +109,7 @@ fn cfg(provider: Provider, url: String, key: &str) -> AiConfig {
         base_url: url,
         model: "test-model".into(),
         api_key: key.into(),
+        cli_path: String::new(),
         timeout_secs: 5,
     }
 }
@@ -286,4 +287,115 @@ fn table_and_formula_tasks() {
     assert_eq!(c.formula_to_latex(&[9]).unwrap(), "\\frac{a}{b}");
     // ocr_page sends the image; the odd reply shape here is a parse error, not a panic.
     assert!(c.ocr_page(&[9]).is_err());
+}
+
+// ---- Kiro CLI, against a fake `kiro-cli` shell script ----
+
+#[cfg(unix)]
+mod kiro {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    /// Writes a script that records its arguments, stdin, KIRO_API_KEY and the image it was
+    /// given into `dir`, then prints `output`.
+    fn fake(dir: &Path, output: &str) -> PathBuf {
+        let path = dir.join("kiro-cli");
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" > '{d}/args'\ncat > '{d}/stdin'\necho \"$KIRO_API_KEY\" > '{d}/key'\nls > '{d}/ls'\ncat <<'EOF'\n{output}\nEOF\n",
+            d = dir.display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pumapdf-ai-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn kiro_cfg(bin: &Path, key: &str, model: &str) -> AiConfig {
+        AiConfig {
+            provider: Provider::KiroCli,
+            cli_path: bin.display().to_string(),
+            api_key: key.into(),
+            model: model.into(),
+            timeout_secs: 10,
+            ..AiConfig::default()
+        }
+    }
+
+    const OK: &str = r##"{"type":"runFinished","data":{"status":"success","finalText":"# Page"}}"##;
+
+    #[test]
+    fn kiro_text_request() {
+        let d = scratch("text");
+        let bin = fake(&d, OK);
+        let c = AiClient::new(kiro_cfg(&bin, "ksk-secret", "")).unwrap();
+        assert_eq!(c.chat("sys", "hello", &[]).unwrap(), "# Page");
+        let args = std::fs::read_to_string(d.join("args")).unwrap();
+        assert!(
+            args.contains("--no-interactive")
+                && args.contains("--trust-tools=")
+                && !args.contains("read_file"),
+            "{args}"
+        );
+        assert!(!args.contains("--model"));
+        assert!(
+            !args.contains("ksk-secret"),
+            "key must not be on the command line"
+        );
+        let stdin = std::fs::read_to_string(d.join("stdin")).unwrap();
+        assert!(stdin.contains("sys") && stdin.contains("hello"));
+        assert_eq!(
+            std::fs::read_to_string(d.join("key")).unwrap().trim(),
+            "ksk-secret"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn kiro_image_goes_to_a_temp_file_that_is_removed() {
+        let d = scratch("image");
+        let bin = fake(&d, OK);
+        let c = AiClient::new(kiro_cfg(&bin, "", "auto")).unwrap();
+        c.ocr_page(b"\x89PNGfake").unwrap();
+        let args = std::fs::read_to_string(d.join("args")).unwrap();
+        assert!(
+            args.contains("--trust-tools=read_file") && args.contains("--model auto"),
+            "{args}"
+        );
+        assert!(std::fs::read_to_string(d.join("ls"))
+            .unwrap()
+            .contains("image-1.png"));
+        assert!(std::fs::read_to_string(d.join("stdin"))
+            .unwrap()
+            .contains("image-1.png"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn kiro_failure_is_reported() {
+        let d = scratch("fail");
+        let bin = fake(
+            &d,
+            r#"{"type":"runFinished","data":{"status":"error","error":{"message":"not logged in"}}}"#,
+        );
+        let c = AiClient::new(kiro_cfg(&bin, "", "")).unwrap();
+        let e = c.chat("s", "u", &[]).unwrap_err();
+        assert!(matches!(e, Error::Cli(_)), "{e:?}");
+        assert!(e.to_string().contains("not logged in"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn kiro_missing_binary() {
+        let mut cfg = kiro_cfg(Path::new("/nonexistent/kiro-cli"), "", "");
+        cfg.timeout_secs = 2;
+        let c = AiClient::new(cfg).unwrap();
+        assert!(matches!(c.chat("s", "u", &[]), Err(Error::Cli(_))));
+    }
 }

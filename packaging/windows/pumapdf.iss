@@ -38,6 +38,8 @@ DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 DisableProgramGroupPage=yes
+; PDF registration below: tell Explorer the file associations changed.
+ChangesAssociations=yes
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\gui\src\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#GuiExe}
@@ -71,6 +73,24 @@ Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Registry]
+; Register PumaPDF as an app that opens PDFs: it appears in Explorer's Open
+; with list and the Default apps settings, without taking over from the
+; user's current PDF app. Dropping a PDF on the program's icon passes its path
+; in the same way.
+Root: HKA; Subkey: "Software\Classes\Applications\{#GuiExe}"; ValueType: string; \
+  ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\{#GuiExe}\SupportedTypes"; ValueType: string; \
+  ValueName: ".pdf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#GuiExe}\shell\open\command"; ValueType: string; \
+  ValueData: """{app}\{#GuiExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\{#AppName}.Document"; ValueType: string; \
+  ValueData: "PDF Document"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#AppName}.Document\DefaultIcon"; ValueType: string; \
+  ValueData: "{app}\{#GuiExe},0"
+Root: HKA; Subkey: "Software\Classes\{#AppName}.Document\shell\open\command"; ValueType: string; \
+  ValueData: """{app}\{#GuiExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; \
+  ValueName: "{#AppName}.Document"; ValueData: ""; Flags: uninsdeletevalue
 ; Per-user PATH entry (only when the task is chosen and not already present).
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; \
   ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{app}'))

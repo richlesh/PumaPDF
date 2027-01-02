@@ -19,7 +19,7 @@ pub struct AiClient {
 
 impl AiClient {
     /// Resolves the key (config, then environment). Fails only for Anthropic without a key;
-    /// OpenAI-compatible servers such as Ollama run keyless.
+    /// OpenAI-compatible servers such as Ollama and Kiro CLI (stored login) run keyless.
     pub fn new(cfg: AiConfig) -> Result<Self> {
         let key = cfg.resolve_key();
         if key.is_empty() && cfg.provider == Provider::Anthropic {
@@ -37,6 +37,14 @@ impl AiClient {
 
     /// Sends one system + user turn, with optional PNG images, and returns the reply text.
     pub fn chat(&self, system: &str, user_text: &str, images: &[PngBytes]) -> Result<String> {
+        if self.cfg.provider == Provider::KiroCli {
+            let out = crate::kiro::chat(&self.cfg, &self.key, system, user_text, images)?;
+            return if out.trim().is_empty() {
+                Err(Error::Empty)
+            } else {
+                Ok(out)
+            };
+        }
         let b64 = base64::engine::general_purpose::STANDARD;
         let base = self.cfg.effective_base_url();
         let model = self.cfg.effective_model();
@@ -61,6 +69,7 @@ impl AiClient {
                     {"role": "user", "content": content}]});
                 (req, body)
             }
+            Provider::KiroCli => unreachable!("handled above"),
             Provider::Anthropic => {
                 let mut parts: Vec<Value> = images
                     .iter()
@@ -106,6 +115,7 @@ impl AiClient {
         let out = match self.cfg.provider {
             Provider::OpenAiCompatible => openai_text(&v),
             Provider::Anthropic => anthropic_text(&v),
+            Provider::KiroCli => unreachable!("handled above"),
         }
         .ok_or_else(|| Error::Parse("no message content in response".into()))?;
         if out.trim().is_empty() {

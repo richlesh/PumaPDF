@@ -1,0 +1,16 @@
+[package]
+name = "pumapdf-launch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "macOS launcher shim: captures Open-With files and execs the PumaPDF GUI"
+
+[[bin]]
+name = "pumapdf-launch"
+path = "src/main.rs"
+
+[dependencies]
+glowingcat-rust-kit.workspace = true

@@ -9,7 +9,8 @@
 
 use super::*;
 use pumapdf_ai::{AiClient, AiConfig, Provider};
-use pumapdf_core::forms::{FieldKind, FieldValue, FormField};
+use pumapdf_core::forms::{FieldKind, FieldValue, FormField, FormWidget};
+use pumapdf_core::links::{LinkTarget, PageLink};
 use pumapdf_core::markdown::{self, Block, BlockKind, MarkdownOptions};
 use pumapdf_core::print::{self as printing, Duplex, PrintJob};
 use pumapdf_core::signatures::{self, SignatureStore};
@@ -31,6 +32,20 @@ pub(super) const MARK_CURRENT_HIT: i32 = 2;
 pub(super) const MARK_REDACT: i32 = 3;
 pub(super) const MARK_REGION: i32 = 4;
 pub(super) const MARK_OBJECT: i32 = 5;
+
+/// What Interact mode found on each page so far.
+#[derive(Default)]
+pub struct InteractCache {
+    links: std::collections::HashMap<usize, Vec<PageLink>>,
+    widgets: std::collections::HashMap<usize, Vec<FormWidget>>,
+}
+
+/// What is under the pointer in Interact mode.
+#[derive(Debug, Clone, PartialEq)]
+enum Hit {
+    Link(LinkTarget),
+    Control(FormWidget),
+}
 
 /// State of the page tools, kept in [`Ctl`].
 #[derive(Default)]
@@ -57,11 +72,61 @@ pub struct ToolState {
     /// The signature being placed: PNG bytes and height / width.
     pub signature: Option<(Vec<u8>, f32)>,
     pub form: Vec<FormField>,
+    /// Links and form controls per page, read on first use in Interact mode.
+    pub interact: InteractCache,
+    /// The form control whose dialog is open.
+    pub field_edit: Option<FormWidget>,
     pub form_edits: std::collections::BTreeMap<usize, FieldValue>,
     pub marks: Rc<VecModel<Mark>>,
 }
 
 impl Ctl {
+    /// Whether thumbnail `page` is left out: a search found something, but
+    /// not on this page.
+    pub(super) fn thumb_hidden(&self, page: usize) -> bool {
+        !self.tools.hits.is_empty() && !self.tools.hits.iter().any(|(p, _)| *p == page)
+    }
+
+    /// Show only the pages with a search match in the thumbnail column (all
+    /// of them when there is no search or no match).
+    fn apply_thumb_filter(&self) {
+        for i in 0..self.thumbs.row_count() {
+            if let Some(mut row) = self.thumbs.row_data(i) {
+                let hidden = self.thumb_hidden(i);
+                if row.hidden != hidden {
+                    row.hidden = hidden;
+                    self.thumbs.set_row_data(i, row);
+                }
+            }
+        }
+    }
+
+    /// Scroll the thumbnail column so the thumbnail of `page` is in view.
+    pub(super) fn scroll_thumb_into_view(&self, page: usize) {
+        const PAD: f32 = 10.0;
+        const LABEL: f32 = 26.0;
+        let w = self.window();
+        let mut top = PAD;
+        for i in 0..self.thumbs.row_count() {
+            let Some(t) = self.thumbs.row_data(i).filter(|t| !t.hidden) else {
+                continue;
+            };
+            let h = t.height + LABEL;
+            if i == page {
+                let view = w.get_thumbs_panel_height();
+                let scroll = w.get_thumbs_scroll_y(); // <= 0
+                let y = top + scroll;
+                if y < 0.0 {
+                    w.set_thumbs_scroll_y(-top + PAD);
+                } else if y + h > view {
+                    w.set_thumbs_scroll_y(-(top + h + PAD - view));
+                }
+                return;
+            }
+            top += h + PAD;
+        }
+    }
+
     pub(super) fn tools_reset(&mut self) {
         let marks = self.tools.marks.clone();
         self.tools = ToolState {
@@ -186,6 +251,7 @@ impl Ctl {
         self.dirty = true;
         self.snapshot();
         self.tools.chars.remove(&page);
+        self.tools.interact = InteractCache::default();
         if let Some(s) = self.page_scale.get_mut(page) {
             *s = None;
         }
@@ -213,11 +279,13 @@ impl Ctl {
             self.tools.signature = None;
             self.tools.object = None;
             self.tools.text_edit = None;
+            self.window().set_hover_hand(false);
             self.rebuild_marks();
         }
         self.tools.tool = Some(tool);
         self.sync_tool_flags();
         self.set_status(match tool {
+            Tool::Interact => "Click a link to follow it; click a form field to fill it in",
             Tool::Object => "Click added text or a signature, then drag to move it",
             Tool::Select => "Drag a rectangle over text to select it",
             Tool::Ibeam => "Drag along the text to select it line by line",
@@ -245,6 +313,146 @@ impl Ctl {
         self.select_flow(page, a, b);
     }
 
+    /// The link or form control at (`x`, `y`) in page space, if it can be
+    /// used. Form controls win over links beneath them.
+    fn interact_hit(&mut self, page: usize, x: f32, y: f32) -> Option<Hit> {
+        let doc = self.doc.clone()?;
+        let cache = &mut self.tools.interact;
+        cache.widgets.entry(page).or_insert_with(|| {
+            doc.lock()
+                .unwrap()
+                .form_widgets_on(page)
+                .unwrap_or_default()
+        });
+        let usable = |w: &&FormWidget| {
+            !w.read_only
+                && matches!(
+                    w.kind,
+                    FieldKind::Text
+                        | FieldKind::Checkbox
+                        | FieldKind::Radio
+                        | FieldKind::ComboBox
+                        | FieldKind::ListBox
+                )
+        };
+        if let Some(w) = cache.widgets[&page]
+            .iter()
+            .filter(usable)
+            .find(|w| w.rect.contains(x, y))
+        {
+            return Some(Hit::Control(w.clone()));
+        }
+        cache
+            .links
+            .entry(page)
+            .or_insert_with(|| doc.lock().unwrap().page_links(page).unwrap_or_default());
+        cache.links[&page]
+            .iter()
+            .find(|l| l.rect.contains(x, y))
+            .map(|l| Hit::Link(l.target.clone()))
+    }
+
+    /// Interact mode, pointer moving over `page` at (`x`, `y`) pixels: show a
+    /// hand over links and form controls.
+    pub(super) fn page_hover(&mut self, page: usize, x: f32, y: f32) {
+        if page >= self.page_count() || self.tools.tool != Some(Tool::Interact) {
+            return;
+        }
+        let (px, py) = self.px_to_pt(page, x, y);
+        let over = self.interact_hit(page, px, py).is_some();
+        let w = self.window();
+        if w.get_hover_hand() != over {
+            w.set_hover_hand(over);
+        }
+    }
+
+    /// Interact mode, click at (`x`, `y`) in page space on `page`.
+    fn interact_click(&mut self, page: usize, x: f32, y: f32) {
+        match self.interact_hit(page, x, y) {
+            Some(Hit::Link(LinkTarget::Page(n))) => self.go_to_page(n),
+            Some(Hit::Link(LinkTarget::Uri(uri))) => {
+                if let Err(e) = kit::browser::open(&uri) {
+                    self.show_message(
+                        "Could not open the link",
+                        &format!("{uri}\n\nOnly web addresses (http and https) are opened. {e}"),
+                    );
+                }
+            }
+            Some(Hit::Control(w)) => match w.kind {
+                FieldKind::Checkbox => {
+                    let on = !w.checked;
+                    self.fill_field(&w, FieldValue::Checked(on));
+                }
+                FieldKind::Radio => {
+                    if let Some(export) = w.export.clone() {
+                        self.fill_field(&w, FieldValue::Choice(export));
+                    }
+                }
+                FieldKind::Text => self.open_field_dialog(w, false),
+                _ => self.open_field_dialog(w, true),
+            },
+            None => {}
+        }
+    }
+
+    /// Put `value` in the field of `w`, as one undo step.
+    fn fill_field(&mut self, w: &FormWidget, value: FieldValue) -> bool {
+        let Some(doc) = self.doc.clone() else {
+            return false;
+        };
+        let result = doc.lock().unwrap().set_fields(&[(w.name.as_str(), value)]);
+        match result {
+            Ok(()) => {
+                self.page_edited(w.page);
+                self.set_status("Form field filled in. Save to keep the value.");
+                true
+            }
+            Err(e) => {
+                self.show_message("Could not fill in the field", &e.to_string());
+                false
+            }
+        }
+    }
+
+    /// A text or choice field was clicked: ask for its value.
+    fn open_field_dialog(&mut self, w: FormWidget, choice: bool) {
+        let win = self.window();
+        win.set_field_title(w.name.as_str().into());
+        win.set_field_choice(choice);
+        win.set_field_multiline(w.multiline);
+        let options: Vec<SharedString> = w.options.iter().map(|o| o.as_str().into()).collect();
+        let selected = w
+            .value
+            .as_ref()
+            .and_then(|v| w.options.iter().position(|o| o == v))
+            .unwrap_or(0);
+        win.set_field_options(Rc::new(VecModel::from(options)).into());
+        win.set_field_selected(selected as i32);
+        win.set_field_text(w.value.clone().unwrap_or_default().into());
+        win.set_field_error(SharedString::new());
+        win.set_show_field_dialog(true);
+        self.tools.field_edit = Some(w);
+    }
+
+    /// OK in the field dialog.
+    pub(super) fn field_ok(&mut self) {
+        let win = self.window();
+        let Some(w) = self.tools.field_edit.clone() else {
+            return win.set_show_field_dialog(false);
+        };
+        let value = if win.get_field_choice() {
+            match w.options.get(win.get_field_selected().max(0) as usize) {
+                Some(o) => FieldValue::Choice(o.clone()),
+                None => return win.set_show_field_dialog(false),
+            }
+        } else {
+            FieldValue::Text(win.get_field_text().to_string())
+        };
+        win.set_show_field_dialog(false);
+        self.tools.field_edit = None;
+        self.fill_field(&w, value);
+    }
+
     /// A drag (or click) on `page` from (`x0`, `y0`) to (`x1`, `y1`) pixels.
     pub(super) fn page_drag(&mut self, page: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
         if page >= self.page_count() {
@@ -261,6 +469,11 @@ impl Ctl {
                     self.clear_selection();
                 } else {
                     self.select(page, rect);
+                }
+            }
+            Tool::Interact => {
+                if click {
+                    self.interact_click(page, ax, ay);
                 }
             }
             Tool::Object => {
@@ -679,6 +892,7 @@ impl Ctl {
         let w = self.window();
         if self.tools.query.is_empty() {
             w.set_find_status(SharedString::new());
+            self.apply_thumb_filter();
             self.rebuild_marks();
             return;
         }
@@ -718,7 +932,12 @@ impl Ctl {
         } else {
             format!("{} of {n}", self.tools.hit + 1).into()
         });
+        self.apply_thumb_filter();
         if let Some((p, rects)) = self.tools.hits.get(self.tools.hit).cloned() {
+            // The page with the current match is the selected page.
+            self.anchor = p;
+            self.set_selection(BTreeSet::from([p]));
+            self.scroll_thumb_into_view(p);
             if let Some(r) = rects.first() {
                 let m = self.mark(p, *r, MARK_CURRENT_HIT);
                 let top = self.clamp_scroll(m.y - w.get_view_height() / 3.0);
@@ -1278,12 +1497,20 @@ impl Ctl {
         show_model_choices(&w, kit::ai::ModelChoices::from_result(Ok(vec![]), ""));
         w.set_ai_status("".into());
         let ai = &self.settings.ai;
-        w.set_ai_provider(if ai.provider == Provider::Anthropic {
-            1
-        } else {
-            0
+        w.set_ai_provider(match ai.provider {
+            Provider::OpenAiCompatible => 0,
+            Provider::Anthropic => 1,
+            Provider::KiroCli => 2,
         });
-        w.set_ai_base_url(ai.base_url.clone().into());
+        // For Kiro CLI the Endpoint row holds the path to kiro-cli.
+        w.set_ai_base_url(
+            if ai.provider == Provider::KiroCli {
+                ai.cli_path.clone()
+            } else {
+                ai.base_url.clone()
+            }
+            .into(),
+        );
         w.set_ai_model(ai.model.clone().into());
         w.set_ai_key(ai.api_key.clone().into());
     }
@@ -1293,6 +1520,10 @@ impl Ctl {
     /// is asked until a service is set up (see [`lookup_target`]).
     pub(super) fn start_ai_lookup(&self) {
         let w = self.window();
+        if provider_at(w.get_ai_provider()) == Provider::KiroCli {
+            self.start_kiro_lookup();
+            return;
+        }
         let typed = AiConfig {
             provider: provider_at(w.get_ai_provider()),
             base_url: w.get_ai_base_url().trim().to_string(),
@@ -1318,14 +1549,77 @@ impl Ctl {
         });
     }
 
+    /// List the models `kiro-cli` offers, in the background. Only run when a
+    /// kiro-cli is found, so opening Settings never starts anything else.
+    fn start_kiro_lookup(&self) {
+        let w = self.window();
+        self.model_lookup.cancel();
+        let path = w.get_ai_base_url().trim().to_string();
+        if pumapdf_ai::find_kiro_cli(&path).is_err() {
+            w.set_ai_loading(false);
+            show_model_choices(&w, kit::ai::ModelChoices::from_result(Ok(vec![]), ""));
+            w.set_ai_status(
+                if path.is_empty() {
+                    "kiro-cli was not found. Install Kiro CLI or enter its path."
+                } else {
+                    "kiro-cli was not found at that path."
+                }
+                .into(),
+            );
+            w.set_ai_status_is_error(true);
+            return;
+        }
+        w.set_ai_loading(true);
+        let weak = self.w.clone();
+        std::thread::spawn(move || {
+            let result = pumapdf_ai::list_kiro_models(&path);
+            let _ = weak.upgrade_in_event_loop(move |w| {
+                // The user may have switched service while the lookup ran.
+                if provider_at(w.get_ai_provider()) != Provider::KiroCli {
+                    return;
+                }
+                let current = w.get_ai_model();
+                match result {
+                    Ok(models) => {
+                        show_model_choices(
+                            &w,
+                            kit::ai::ModelChoices::from_result(Ok(models), &current),
+                        );
+                    }
+                    Err(e) => {
+                        show_model_choices(&w, kit::ai::ModelChoices::from_result(Ok(vec![]), ""));
+                        w.set_ai_status(e.to_string().into());
+                        w.set_ai_status_is_error(true);
+                    }
+                }
+                w.set_ai_loading(false);
+            });
+        });
+    }
+
     /// The Service dropdown changed: picking Anthropic fills in its address
-    /// (an address the user typed stays).
+    /// (an address the user typed stays). The Endpoint row holds a URL for the
+    /// web services and the path to kiro-cli for Kiro CLI, so it is swapped for
+    /// the saved value of the other kind when the service changes between them.
     pub(super) fn fill_in_service_endpoint(&self, index: i32) {
         let w = self.window();
-        let endpoint = kit::ai::endpoint_for_service(
-            &w.get_ai_base_url(),
-            provider_at(index) == Provider::Anthropic,
-        );
+        let typed = w.get_ai_base_url().trim().to_string();
+        let looks_like_url = typed.to_ascii_lowercase().starts_with("http");
+        let saved = &self.settings.ai;
+        let endpoint = if provider_at(index) == Provider::KiroCli {
+            if typed.is_empty() || looks_like_url {
+                saved.cli_path.clone()
+            } else {
+                typed
+            }
+        } else {
+            let url = if typed.is_empty() || !looks_like_url {
+                saved.base_url.clone()
+            } else {
+                typed
+            };
+            kit::ai::endpoint_for_service(&url, provider_at(index) == Provider::Anthropic)
+        };
         w.set_ai_base_url(endpoint.into());
     }
 
@@ -1333,19 +1627,25 @@ impl Ctl {
         let w = self.window();
         let ai = &mut self.settings.ai;
         ai.provider = provider_at(w.get_ai_provider());
-        ai.base_url = w.get_ai_base_url().trim().to_string();
+        let endpoint = w.get_ai_base_url().trim().to_string();
+        if ai.provider == Provider::KiroCli {
+            ai.cli_path = endpoint;
+        } else {
+            ai.base_url = endpoint;
+        }
         ai.model = w.get_ai_model().trim().to_string();
         ai.api_key = w.get_ai_key().trim().to_string();
         self.sync_tool_flags();
     }
 }
 
-/// The service chosen in the Settings dropdown (0 OpenAI-compatible, 1 Anthropic).
+/// The service chosen in the Settings dropdown (0 OpenAI-compatible, 1 Anthropic,
+/// 2 Kiro CLI).
 fn provider_at(index: i32) -> Provider {
-    if index == 1 {
-        Provider::Anthropic
-    } else {
-        Provider::OpenAiCompatible
+    match index {
+        1 => Provider::Anthropic,
+        2 => Provider::KiroCli,
+        _ => Provider::OpenAiCompatible,
     }
 }
 
@@ -1363,12 +1663,18 @@ fn show_model_choices(w: &MainWindow, choices: kit::ai::ModelChoices) {
 /// or `None` when no AI service is set up, so that opening Settings never
 /// contacts a service the user hasn't chosen.
 pub fn lookup_target(ai: &AiConfig) -> Option<(String, String)> {
-    ai_ready(ai).then(|| (ai.effective_base_url().to_string(), ai.resolve_key()))
+    // Kiro CLI has no web address; its models come from the program itself.
+    (ai.provider != Provider::KiroCli && ai_ready(ai))
+        .then(|| (ai.effective_base_url().to_string(), ai.resolve_key()))
 }
 
 /// Whether an AI service is set up: a key (here or in the environment), or
-/// a custom URL such as a local Ollama server.
+/// a custom URL such as a local Ollama server. For Kiro CLI, that kiro-cli
+/// can be found (it may be logged in, so no key is needed).
 pub fn ai_ready(ai: &AiConfig) -> bool {
+    if ai.provider == Provider::KiroCli {
+        return pumapdf_ai::find_kiro_cli(&ai.cli_path).is_ok();
+    }
     !ai.resolve_key().is_empty() || !ai.base_url.trim().is_empty()
 }
 

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Optional AI features for PumaPDF: OpenAI-compatible and Anthropic chat with vision"
+description = "Optional AI features for PumaPDF: OpenAI-compatible, Anthropic and Kiro CLI chat with vision"
 publish = false
 
 [dependencies]

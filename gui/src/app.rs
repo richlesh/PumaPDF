@@ -542,6 +542,7 @@ impl Ctl {
                     height,
                     image: Image::default(),
                     selected: self.selection.contains(&i),
+                    hidden: self.thumb_hidden(i),
                 }
             })
             .collect();
@@ -551,6 +552,7 @@ impl Ctl {
         self.push_layout_to_window();
         self.update_title();
         self.tools.chars.clear();
+        self.tools.interact = Default::default();
         self.rebuild_marks();
     }
 
@@ -1390,8 +1392,27 @@ fn tick_all() {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    open_requested_files();
     for c in windows() {
         tick(&c);
+    }
+}
+
+/// PDFs the system asked a running app to open (Dock or Finder icon, Open
+/// With): each goes in the active window when it is empty, else a new one.
+#[cfg(target_os = "macos")]
+fn open_requested_files() {
+    let files = crate::open_macos::take_opened();
+    if files.is_empty() {
+        return;
+    }
+    // A native dialog may have the window borrowed; try again next tick.
+    let Some(c) = active().filter(|c| c.try_borrow_mut().is_ok()) else {
+        return crate::open_macos::put_back(files);
+    };
+    for p in files {
+        open_somewhere(&c, p);
     }
 }
 
@@ -1837,6 +1858,12 @@ fn wire_tools(w: &MainWindow, c: &Shared) {
         .borrow_mut()
         .object_press(page.max(0) as usize, x, y));
     on!(on_tool_changed, |c, tool| c.borrow_mut().set_tool(tool));
+    on!(on_page_hover, |c, page, x, y| c.borrow_mut().page_hover(
+        page.max(0) as usize,
+        x,
+        y
+    ));
+    on!(on_field_ok, |c| c.borrow_mut().field_ok());
     on!(on_page_drag_live, |c, page, x0, y0, x1, y1| c
         .borrow_mut()
         .page_drag_live(page.max(0) as usize, x0, y0, x1, y1));
@@ -1967,6 +1994,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (w, c) = build(Settings::load())?;
     let licensed = c.borrow().settings.is_licensed();
     w.show()?;
+    // PDFs dropped on the Dock icon while the app runs.
+    #[cfg(target_os = "macos")]
+    crate::open_macos::install();
     WINDOWS.with(|ws| ws.borrow_mut().push((w.clone_strong(), c.clone())));
     set_active(&c);
     refresh_window_menus();
@@ -2366,6 +2396,38 @@ mod tests {
         assert_eq!(c.borrow().tools.hits.len(), 3);
         w.invoke_find("nothing like this".into());
         assert_eq!(w.get_find_status(), "Not found");
+    }
+
+    #[test]
+    fn find_shows_only_pages_with_a_match_and_selects_the_current_one() {
+        let (w, c, _dir, _) = with_doc(6);
+        let hidden = || -> Vec<bool> {
+            let t = w.get_thumbs();
+            (0..t.row_count())
+                .map(|i| t.row_data(i).unwrap().hidden)
+                .collect()
+        };
+        w.invoke_find("4".into());
+        assert_eq!(c.borrow().tools.hits.len(), 1, "one page has a 4");
+        assert_eq!(hidden(), [true, true, true, false, true, true]);
+        assert!(w.get_thumbs().row_data(3).unwrap().selected);
+        // A search with no match leaves every page in the column.
+        w.invoke_find("nothing like this".into());
+        assert!(hidden().iter().all(|h| !h));
+        // Stepping selects the page of each match.
+        w.invoke_find("page".into());
+        assert!(hidden().iter().all(|h| !h));
+        w.invoke_find_step(false);
+        assert_eq!(
+            c.borrow().selection.iter().copied().collect::<Vec<_>>(),
+            [1]
+        );
+        assert!(w.get_thumbs().row_data(1).unwrap().selected);
+        assert!(!w.get_thumbs().row_data(0).unwrap().selected);
+        // Done clears the search and brings every page back.
+        w.invoke_find("4".into());
+        w.invoke_find("".into());
+        assert!(hidden().iter().all(|h| !h));
     }
 
     #[test]
@@ -3148,6 +3210,76 @@ mod tests {
     }
 
     #[test]
+    fn interact_mode_clicks_checkboxes_and_fills_fields() {
+        let (w, c) = window();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("form.pdf");
+        std::fs::write(&path, pumapdf_core::document::testing::form_pdf_bytes()).unwrap();
+        open_path(&c, path);
+        w.invoke_tool_changed(Tool::Interact);
+        let click = |x: f32, y: f32| {
+            let (px, py) = px(&c, 0, x, y);
+            w.invoke_page_drag(0, px, py, px, py);
+        };
+        let widgets = || {
+            let doc = c.borrow().doc.clone().unwrap();
+            let found = doc.lock().unwrap().form_widgets().unwrap();
+            found
+        };
+        // The pointer turns into a hand over a control, not over blank paper.
+        let hover = |x: f32, y: f32| {
+            let (px, py) = px(&c, 0, x, y);
+            w.invoke_page_hover(0, px, py);
+            w.get_hover_hand()
+        };
+        assert!(hover(82.0, 660.0));
+        assert!(!hover(400.0, 300.0));
+        assert!(!hover(100.0, 510.0), "a read-only field is not a target");
+
+        // A checkbox toggles with one click, and undo restores it.
+        click(82.0, 660.0);
+        assert!(widgets().iter().any(|f| f.name == "agree" && f.checked));
+        assert!(w.get_dirty());
+        c.borrow_mut().step_history(-1);
+        assert!(widgets().iter().any(|f| f.name == "agree" && !f.checked));
+
+        // A radio button is selected by clicking it.
+        click(122.0, 560.0);
+        let on: Vec<_> = widgets()
+            .into_iter()
+            .filter(|f| f.kind == pumapdf_core::FieldKind::Radio && f.checked)
+            .filter_map(|f| f.export)
+            .collect();
+        assert_eq!(on, ["large"]);
+
+        // A text field asks for its text in a dialog.
+        click(100.0, 710.0);
+        assert!(w.get_show_field_dialog());
+        assert!(!w.get_field_choice());
+        assert_eq!(w.get_field_text(), "Ada");
+        w.set_field_text("Grace".into());
+        w.invoke_field_ok();
+        assert!(!w.get_show_field_dialog());
+        assert!(widgets()
+            .iter()
+            .any(|f| f.name == "name" && f.value.as_deref() == Some("Grace")));
+
+        // A combo box asks for one of its choices.
+        click(100.0, 610.0);
+        assert!(w.get_show_field_dialog() && w.get_field_choice());
+        assert_eq!(w.get_field_options().row_count(), 3);
+        w.set_field_selected(1);
+        w.invoke_field_ok();
+        assert!(widgets()
+            .iter()
+            .any(|f| f.name == "country" && f.value.as_deref() == Some("France")));
+
+        // A read-only field does nothing.
+        click(100.0, 510.0);
+        assert!(!w.get_show_field_dialog());
+    }
+
+    #[test]
     fn ai_settings_round_trip_and_enable_the_ai_tools() {
         let (w, c) = window();
         assert!(
@@ -3223,6 +3355,38 @@ mod tests {
         let ai = c.borrow().settings.ai.clone();
         assert_eq!(ai.provider, pumapdf_ai::Provider::Anthropic);
         assert_eq!(ai.base_url, "https://api.anthropic.com/v1");
+    }
+
+    #[test]
+    fn kiro_cli_keeps_its_path_apart_from_the_web_address() {
+        let (w, c) = window();
+        open_settings(&c.borrow());
+        w.set_ai_base_url("http://localhost:11434/v1".into());
+        w.set_ai_provider(0);
+        c.borrow_mut().read_ai_settings();
+        // Picking Kiro CLI swaps the URL for the (empty) saved path.
+        w.set_ai_provider(2);
+        w.invoke_ai_service_changed(2);
+        assert_eq!(w.get_ai_base_url(), "");
+        w.set_ai_base_url("/opt/kiro/kiro-cli".into());
+        c.borrow_mut().read_ai_settings();
+        let ai = c.borrow().settings.ai.clone();
+        assert_eq!(ai.provider, pumapdf_ai::Provider::KiroCli);
+        assert_eq!(ai.cli_path, "/opt/kiro/kiro-cli");
+        assert_eq!(ai.base_url, "http://localhost:11434/v1");
+        // A path that does not exist means the AI tools stay off.
+        assert!(!w.get_ai_ready());
+        // Back to a web service: the saved URL returns, the path is not used as one.
+        w.set_ai_provider(0);
+        w.invoke_ai_service_changed(0);
+        assert_eq!(w.get_ai_base_url(), "http://localhost:11434/v1");
+        // Kiro CLI has no HTTP model lookup.
+        let kiro = pumapdf_ai::AiConfig {
+            provider: pumapdf_ai::Provider::KiroCli,
+            api_key: "k".into(),
+            ..Default::default()
+        };
+        assert_eq!(tools::lookup_target(&kiro), None);
     }
 
     #[test]

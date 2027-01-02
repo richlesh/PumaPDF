@@ -14,7 +14,7 @@
 #   <output-dir>/PumaPDF-<target>.dmg (disk image with a volume icon)
 #
 # Requires the release binaries to already be built at
-# target/<target>/release/{pumapdf-gui,pumapdf}, and PDFium in
+# target/<target>/release/{pumapdf-launch,pumapdf-gui,pumapdf}, and PDFium in
 # vendor/pdfium/mac-arm64 (fetched if missing).
 
 set -euo pipefail
@@ -39,9 +39,18 @@ echo "==> Building $APP_NAME.app ($TARGET, v$VERSION)"
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 
-# The GUI is the bundle executable. PDFium goes in Contents/Frameworks, where
-# pumapdf-core looks for it (exe_dir/../Frameworks).
-cp "$RELEASE_DIR/pumapdf-gui" "$BUNDLE/Contents/MacOS/$APP_NAME"
+# The bundle executable is the launcher shim: it collects the PDFs Finder or
+# the Dock hand to a cold launch (winit does not forward them) and starts the
+# GUI, which sits beside it as pumapdf-gui, with them as arguments. Without a
+# launcher the GUI is the bundle executable. PDFium goes in Contents/Frameworks,
+# where pumapdf-core looks for it (exe_dir/../Frameworks).
+if [[ -f "$RELEASE_DIR/pumapdf-launch" ]]; then
+  cp "$RELEASE_DIR/pumapdf-launch" "$BUNDLE/Contents/MacOS/$APP_NAME"
+  cp "$RELEASE_DIR/pumapdf-gui" "$BUNDLE/Contents/MacOS/pumapdf-gui"
+  chmod +x "$BUNDLE/Contents/MacOS/pumapdf-gui"
+else
+  cp "$RELEASE_DIR/pumapdf-gui" "$BUNDLE/Contents/MacOS/$APP_NAME"
+fi
 chmod +x "$BUNDLE/Contents/MacOS/$APP_NAME"
 mkdir -p "$BUNDLE/Contents/Frameworks"
 cp "$PDFIUM_LIB" "$BUNDLE/Contents/Frameworks/libpdfium.dylib"
@@ -73,9 +82,12 @@ cat >"$BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>        <string>app_icon</string>
     <key>LSMinimumSystemVersion</key>  <string>10.13</string>
     <key>NSHighResolutionCapable</key> <true/>
-</dict>
-</plist>
 PLIST
+# Document types (PDF), so PumaPDF is offered in Open With and takes drops on
+# its icon.
+cat "$REPO_ROOT/packaging/Info-extra.plist" >>"$BUNDLE/Contents/Info.plist"
+printf '</dict>\n</plist>\n' >>"$BUNDLE/Contents/Info.plist"
+plutil -lint "$BUNDLE/Contents/Info.plist" >/dev/null
 
 echo "==> Bundle assembled at $BUNDLE"
 
@@ -129,6 +141,12 @@ sign_app() {
       --entitlements "$ENTITLEMENTS" \
       --sign "$SIGN_IDENTITY" ${kc[@]+"${kc[@]}"} \
       "$app/Contents/Resources/bin/pumapdf"
+  fi
+  if [[ -f "$app/Contents/MacOS/pumapdf-gui" ]]; then
+    codesign --force --options runtime --timestamp \
+      --entitlements "$ENTITLEMENTS" \
+      --sign "$SIGN_IDENTITY" ${kc[@]+"${kc[@]}"} \
+      "$app/Contents/MacOS/pumapdf-gui"
   fi
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" \

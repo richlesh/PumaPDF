@@ -1,0 +1,21 @@
+    <!-- PDFs may be opened with PumaPDF from Finder (Open With, double click)
+         and dropped on its Dock or Finder icon. Alternate rank lists PumaPDF
+         without taking over from the user's default PDF app; they can make it
+         the default in Finder's Get Info. The launcher shim and open_macos.rs
+         in the GUI receive the files. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeName</key>        <string>PDF Document</string>
+        <key>CFBundleTypeRole</key>        <string>Editor</string>
+        <key>LSHandlerRank</key>           <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>com.adobe.pdf</string>
+        </array>
+        <key>CFBundleTypeExtensions</key>
+        <array>
+          <string>pdf</string>
+        </array>
+      </dict>
+    </array>

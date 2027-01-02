@@ -6,7 +6,7 @@
 
 # PumaPDF User Guide
 
-**Version 1.2.0**
+**Version 1.3.0**
 
 PumaPDF is a cross-platform PDF viewer and editor for Linux, macOS, and Windows. View documents with page thumbnails and a contact sheet; select, copy and find text; fill in forms; add, move and edit text and signatures; redact information so it cannot be recovered; print; export pages as images (PNG, JPEG, TIFF, and HEIC or JPEG 2000 on macOS) or the whole document as Markdown; and build documents by inserting PDFs and images, reordering, rotating, splitting, extracting and removing pages. Recognize the text of scanned pages so it can be selected and searched. Every edit can be undone. Optional AI tools clean up exported text and read tables, formulas and scanned pages.
 
@@ -34,6 +34,8 @@ When you launch PumaPDF, it shows an empty window with an **Open…** button. Cl
 
 Each PDF has its own window, with its own pages, tools, marks and undo history. **Open…** uses the current window when it is empty and opens a new window otherwise; you can pick several files at once. **File > New Window** (**Ctrl/Cmd+Alt/Option+N**) opens an empty window. **Close** (**Ctrl/Cmd+W**) closes the window, or, in the last window, just the document. Settings are shared by all windows.
 
+PumaPDF is also listed as an app for PDFs: choose it from **Open With** in Finder or Explorer, or in your file manager on Linux. Drag PDFs onto the app icon (the Dock or Finder icon on macOS, the program icon on Windows) to open them, each in its own window. An empty window opens a PDF dropped on it too. To make PumaPDF the app that opens every PDF, use **Get Info > Open with > Change All…** in Finder, or the Default apps settings on Windows.
+
 You can also open a PDF from the command line:
 
 ```bash
@@ -60,7 +62,7 @@ Every button shows a tooltip with its name and shortcut. Push buttons flash in t
 | **Fit Width** | Zooms so the widest page fills the window, and keeps it fitted when you resize the window. Zooming out or in turns it off. |
 | **Actual Size** (magnifier with a 1) | Zooms to 100%. It is highlighted only while the view is at 100%. |
 | **Rotate Left** and **Rotate Right** (circular arrows) | Turn the pages selected in the thumbnails a quarter turn counter-clockwise or clockwise; press again to keep turning. They are available when at least one page is selected. Each turn can be undone. |
-| The seven mode buttons | Choose what a drag or click on a page does: **Select Object** (arrow), **Select Text** (dotted rectangle), **Select Text Along Lines** (AB and an I-beam), **Add Text** (ABC), **Sign**, **Redact Area** (gray box) and **Redact Text Lines** (black bars). See [Page Tools](#page-tools). |
+| The eight mode buttons | Choose what a drag or click on a page does: **Interact** (pointing hand), **Select Object** (arrow), **Select Text** (dotted rectangle), **Select Text Along Lines** (AB and an I-beam), **Add Text** (ABC), **Sign**, **Redact Area** (gray box) and **Redact Text Lines** (black bars). See [Page Tools](#page-tools). |
 | **Print** (printer) | Prints the document. See [Printing](#printing). |
 
 Export Pages as Images, Split and Remove Pages are in the **File** and **Pages** menus.
@@ -106,7 +108,7 @@ PumaPDF uses a native application menu. On macOS the application menu is named *
 | **File** | New (**Ctrl/Cmd+N**), New Window (**Ctrl/Cmd+Alt/Option+N**), Open… (**Ctrl/Cmd+O**), Save (**Ctrl/Cmd+S**), Save As… (**Ctrl/Cmd+Shift+S**), Close (**Ctrl/Cmd+W**), Export Pages as Images… (**Ctrl/Cmd+E**), Export as Markdown… (**Ctrl/Cmd+Shift+E**), Print… (**Ctrl/Cmd+P**). On Windows and Linux also Settings… and Quit (**Ctrl+Q**). |
 | **Edit** | Undo (**Ctrl/Cmd+Z**), Redo (**Ctrl/Cmd+Shift+Z**), Cut (**Ctrl/Cmd+X**), Copy (**Ctrl/Cmd+C**), Paste (**Ctrl/Cmd+V**). In **Select Object** mode they cut, copy and paste added text and signatures (a paste over an existing object steps down and right). With **Select** or **I-Beam**, only **Copy** is available and copies the selected text. In the other modes they are off, except in dialogs, where they edit the text fields. Find… (**Ctrl/Cmd+F**), Find Next (**Ctrl/Cmd+G**), Find Previous (**Ctrl/Cmd+Shift+G**) |
 | **Pages** | Import After Page N… or Import at End… (**Ctrl/Cmd+I**), Rotate Left (**Ctrl/Cmd+L**), Rotate Right (**Ctrl/Cmd+R**), Remove Pages… (**Ctrl/Cmd+Backspace**), Extract Pages to New PDF…, Split Document… |
-| **Tools** | The modes in toolbar order: Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Recognize Text (OCR)…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
+| **Tools** | The modes in toolbar order: Interact (**Ctrl/Cmd+8**), Select Object (**Ctrl/Cmd+1**), Select Text (**Ctrl/Cmd+2**), Select Text Along Lines (**Ctrl/Cmd+3**), Add Text (**Ctrl/Cmd+4**), Signatures… (**Ctrl/Cmd+5**), Redact Area (**Ctrl/Cmd+6**), Redact Text Lines (**Ctrl/Cmd+7**). Then Fill Form…, Recognize Text (OCR)…, Mark Selection for Redaction (**Alt/Option+Backspace**), Mark All Search Results for Redaction, Clear Redaction Marks, and the AI tools for a selected region |
 | **View** | Contact Sheet (**Ctrl/Cmd+Shift+C**), Go to Page… (**Ctrl/Cmd+Shift+N**), Zoom In (**Ctrl/Cmd++**), Zoom Out (**Ctrl/Cmd+-**), Actual Size (**Ctrl/Cmd+0**), Fit Width (**Ctrl/Cmd+9**), First Page, Previous Page, Next Page, Last Page |
 | **Window** | Minimize (**Ctrl/Cmd+M**), Zoom, Next Window (**Ctrl/Cmd+`**), Previous Window (**Ctrl/Cmd+Shift+`**), then the open windows; choose one to bring it to the front. |
 | **Help** | License Key…. On Windows and Linux also About PumaPDF. |
@@ -147,7 +149,7 @@ Each page is saved as `<document>-p001.png`, `<document>-p002.png` and so on (`.
 1. Choose **Pages > Split Document…**.
 2. Choose how to split:
    - **Every N pages**: each file gets N pages, and the last file gets what is left. With 1, every page becomes its own PDF.
-   - **At page ranges**: one file per range, with ranges separated by semicolons, for example `1-3; 4-9; 10-`.
+   - **At page ranges**: one file per range, with ranges separated by semicolons, for example `1-3; 4-9; 10-`. For a 10-page document, `5; 6-` (or `1-5; 6-10`) makes two files split after page 5, and `1-2; 5; 8-` makes three files and leaves out pages 3, 4, 6 and 7.
 3. Click **Split…** and choose a folder.
 
 The parts are saved as `<document>-part01.pdf`, `<document>-part02.pdf` and so on. The open document is not changed.
@@ -203,10 +205,11 @@ On macOS and Linux this needs CUPS (`lp` and `lpstat`), and any error from `lp` 
 
 ### Page Tools
 
-The seven mode buttons (and the **Tools** menu, **Ctrl/Cmd+1** to **7** in toolbar order) choose what happens when you drag or click on a page. One mode is on at a time and stays on until you choose another; switching clears the selection of the previous mode. Redaction marks stay until you clear or apply them.
+The eight mode buttons (and the **Tools** menu, **Ctrl/Cmd+1** to **7** in toolbar order, and **Ctrl/Cmd+8** for Interact) choose what happens when you drag or click on a page. One mode is on at a time and stays on until you choose another; switching clears the selection of the previous mode. Redaction marks stay until you clear or apply them.
 
 | Mode | A click or drag on the page |
 |------|-----------------------------|
+| **Interact** | Follows links and fills in form fields (see [Links and Forms](#links-and-forms)) |
 | **Select Object** | Selects and moves added text and signatures (see [Moving and Editing Added Text and Signatures](#moving-and-editing-added-text-and-signatures)) |
 | **Select Text** | Selects the text inside a rectangle |
 | **Select Text Along Lines** | Selects text line by line, like a text editor |
@@ -227,7 +230,7 @@ The selection is also what the AI tools and **Mark Selection for Redaction** (**
 
 ### Finding Text
 
-Choose **Edit > Find…** (**Cmd+F** or **Ctrl+F**), type the text and press **Return**. Every match is highlighted in yellow and the current one in orange; the bar shows "2 of 7". Use **◀** and **▶**, or **Find Next** and **Find Previous**, to move between matches. Case is ignored. **Done** closes the bar and removes the highlights.
+Choose **Edit > Find…** (**Cmd+F** or **Ctrl+F**), type the text and press **Return**. Every match is highlighted in yellow and the current one in orange; the bar shows "2 of 7". Use **◀** and **▶**, or **Find Next** and **Find Previous**, to move between matches. The page thumbnails show only the pages that have a match, and the page of the current match is selected and scrolled into view there. Case is ignored. **Done** closes the bar, removes the highlights and brings every thumbnail back.
 
 ### Adding Text
 
@@ -259,6 +262,16 @@ Signatures are saved in your settings folder (see [File Locations](#file-locatio
 Choose **Tools > Fill Form…**. The dialog lists every field with its page: type in text fields, tick checkboxes, and pick choices and radio buttons from the lists. Click **Apply**, then save. Tick **Flatten** to draw the values into the page and remove the fields, so they can no longer be changed. Read-only fields, signature fields and buttons are shown but cannot be changed. XFA forms and form scripts are not supported.
 
 A PDF without fields can still be filled in with [Adding Text](#adding-text).
+
+### Links and Forms
+
+Choose **Interact** (the pointing hand, **Ctrl/Cmd+8**) to use a PDF the way it was made to be used. The pointer turns into a hand over a link or a form field.
+
+- **Links:** a click on a web link opens it in your browser (only `http` and `https` addresses are opened). A link to another page of the document scrolls to that page.
+- **Checkboxes and radio buttons:** click to switch a checkbox on or off, or to choose a radio button.
+- **Text fields and choice lists:** click the field, type in the box that opens (or pick a choice), and click **OK**.
+
+Each change is one step you can undo, and **Save** keeps it. Read-only fields, signature fields and buttons do nothing. To see every field at once, use **Tools > Fill Form…**.
 
 ### Redacting
 
@@ -317,12 +330,14 @@ AI features are optional and off until you set up a service in **Settings**:
 
 | Setting | What to enter |
 |---------|---------------|
-| **Service** | **OpenAI-compatible** for OpenAI, Ollama, LM Studio and similar services, or **Anthropic** |
-| **Endpoint** | Leave empty for OpenAI. Choosing **Anthropic** fills in `https://api.anthropic.com/v1`. For Ollama on this computer use `http://localhost:11434/v1`. An address you typed is never replaced when you change the service. |
-| **API key** | Your key. Leave empty to use the `PUMAPDF_AI_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable, or for a local service that needs none. |
-| **Model** | Leave empty for the default, or choose a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama). Once the endpoint and key are entered, the field becomes a menu of the models the service lists; **Refresh** asks again. If the service has no model list, type the model name. |
+| **Service** | **OpenAI-compatible** for OpenAI, Ollama, LM Studio and similar services, **Anthropic**, or **Kiro CLI** (runs the `kiro-cli` program on this computer) |
+| **Endpoint** | Leave empty for OpenAI. Choosing **Anthropic** fills in `https://api.anthropic.com/v1`. For Ollama on this computer use `http://localhost:11434/v1`. An address you typed is never replaced when you change the service. For **Kiro CLI** this row is the path to `kiro-cli`; leave it empty to find it automatically (`~/.local/bin`, then your `PATH`). |
+| **API key** | Your key. Leave empty to use the `PUMAPDF_AI_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable, or for a local service that needs none. For **Kiro CLI**, leave it empty to use your Kiro CLI login, or enter a Kiro API key (passed to `kiro-cli` as `KIRO_API_KEY`, never on its command line). |
+| **Model** | Leave empty for the default, or choose a model that can read images (for example `gpt-4o-mini`, or `llava` on Ollama). Once the endpoint and key are entered, the field becomes a menu of the models the service lists; **Refresh** asks again. If the service has no model list, type the model name. For **Kiro CLI**, leave it empty for Kiro's default; the menu lists the models `kiro-cli` offers. |
 
 Settings asks the service for its model list only when a service is set up (an endpoint or a key), and only to fill that menu. An API key is never sent over plain `http` to another computer; use an `https` address.
+
+**Kiro CLI** needs [Kiro CLI](https://kiro.dev/docs/cli/) installed and signed in (or an API key). PumaPDF runs it without a window and sends the prompt to it. For page images, PumaPDF saves them as temporary files in a private folder, lets Kiro read those files and no other tool, and deletes them afterwards. The text and images go to Kiro's service, so check it suits your documents.
 
 Apart from that model list, nothing is sent until you choose an AI option, and then only the text or page images it needs. With a box selected (see [Selecting and Copying Text](#selecting-and-copying-text)), the **Tools** menu offers:
 
@@ -356,14 +371,14 @@ Open **Settings…** from the **PumaPDF** menu on macOS or the **File** menu on 
 AI features are optional and send content to a service you choose. To check that your service answers, set the environment variables and run `pumapdf ai-test`:
 
 ```
-export PUMAPDF_AI_PROVIDER=openai        # openai, anthropic or ollama
+export PUMAPDF_AI_PROVIDER=openai        # openai, anthropic, ollama or kiro
 export PUMAPDF_AI_BASE_URL=...           # optional; defaults per provider
 export PUMAPDF_AI_MODEL=...              # optional; defaults per provider
-export PUMAPDF_AI_KEY=...                # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+export PUMAPDF_AI_KEY=...                # or OPENAI_API_KEY / ANTHROPIC_API_KEY / KIRO_API_KEY
 pumapdf ai-test
 ```
 
-`ollama` uses `http://localhost:11434/v1` and needs no key. The command prints the settings (never the key) and the model's reply.
+`ollama` uses `http://localhost:11434/v1` and needs no key. `kiro` runs `kiro-cli` and uses its login when no key is set. The command prints the settings (never the key) and the model's reply.
 
 ### The Command-Line Tool
 

@@ -77,6 +77,30 @@ pub struct FormField {
     pub rect: Rect,
 }
 
+/// One form control on a page, as [`Document::form_widgets`] lists it. Unlike
+/// a [`FormField`], each button of a radio group is its own entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormWidget {
+    /// Zero-based page.
+    pub page: usize,
+    /// The field's full name.
+    pub name: String,
+    pub kind: FieldKind,
+    /// Checkboxes and radio buttons: the value this control stands for.
+    pub export: Option<String>,
+    /// Checkboxes and radio buttons: whether it is on.
+    pub checked: bool,
+    /// Text fields: the text. Choice fields: the selected option, if any.
+    pub value: Option<String>,
+    /// Choice fields: the option labels.
+    pub options: Vec<String>,
+    pub read_only: bool,
+    /// Text fields: whether the text may run over several lines.
+    pub multiline: bool,
+    /// The control's box in page space (points, origin bottom left).
+    pub rect: Rect,
+}
+
 /// A value to store in a field with [`Document::set_field`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldValue {
@@ -112,6 +136,54 @@ impl Document {
             Ok(())
         })?;
         Ok(fields)
+    }
+
+    /// Every form control, one per widget, in page order. A document without
+    /// a form returns an empty list.
+    pub fn form_widgets(&self) -> Result<Vec<FormWidget>> {
+        self.widgets_in(None)
+    }
+
+    /// The form controls of one page (zero-based); see
+    /// [`Document::form_widgets`].
+    pub fn form_widgets_on(&self, page: usize) -> Result<Vec<FormWidget>> {
+        self.widgets_in(Some(page))
+    }
+
+    fn widgets_in(&self, page: Option<usize>) -> Result<Vec<FormWidget>> {
+        let raw = Raw::open(self.to_bytes()?)?;
+        let pages = match page {
+            Some(p) if p < raw.page_count() => p..p + 1,
+            Some(_) => 0..0,
+            None => 0..raw.page_count(),
+        };
+        let mut out = Vec::new();
+        raw.for_each_widget_in(pages, |_, w| {
+            let value = match w.kind {
+                FieldKind::ComboBox | FieldKind::ListBox => w
+                    .options
+                    .iter()
+                    .find(|(_, sel)| *sel)
+                    .map(|(l, _)| l.clone())
+                    .or_else(|| w.value.clone()),
+                FieldKind::Text => w.value.clone(),
+                _ => None,
+            };
+            out.push(FormWidget {
+                page: w.page,
+                name: w.name.clone(),
+                kind: w.kind,
+                export: w.export.clone(),
+                checked: w.checked,
+                value,
+                options: w.options.iter().map(|(l, _)| l.clone()).collect(),
+                read_only: w.read_only,
+                multiline: w.multiline,
+                rect: w.rect,
+            });
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     /// Set one field's value. See [`Document::set_fields`].
@@ -183,6 +255,7 @@ struct Widget {
     options: Vec<(String, bool)>,
     read_only: bool,
     editable_combo: bool,
+    multiline: bool,
     rect: Rect,
 }
 
@@ -256,6 +329,7 @@ impl Drop for Raw {
 const WIDGET: FPDF_ANNOTATION_SUBTYPE = 20;
 const FLAG_READ_ONLY: c_int = 1;
 const FLAG_COMBO_EDIT: c_int = 1 << 18;
+const FLAG_MULTILINE: c_int = 1 << 12;
 
 impl Raw {
     fn open(bytes: Vec<u8>) -> Result<Self> {
@@ -305,8 +379,17 @@ impl Raw {
 
     /// Call `f` with each widget in page order. `f` may change the document
     /// through [`Raw::apply`].
-    fn for_each_widget(&self, mut f: impl FnMut(&Raw, &Widget) -> Result<()>) -> Result<()> {
-        for p in 0..self.page_count() {
+    fn for_each_widget(&self, f: impl FnMut(&Raw, &Widget) -> Result<()>) -> Result<()> {
+        self.for_each_widget_in(0..self.page_count(), f)
+    }
+
+    /// Like [`Raw::for_each_widget`], for the given pages only.
+    fn for_each_widget_in(
+        &self,
+        pages: std::ops::Range<usize>,
+        mut f: impl FnMut(&Raw, &Widget) -> Result<()>,
+    ) -> Result<()> {
+        for p in pages {
             let page = self.page(p)?;
             let count = unsafe { self.b.FPDFPage_GetAnnotCount(page.page) };
             for i in 0..count {
@@ -384,6 +467,7 @@ impl Raw {
             options,
             read_only: flags & FLAG_READ_ONLY != 0,
             editable_combo: kind == FieldKind::ComboBox && flags & FLAG_COMBO_EDIT != 0,
+            multiline: kind == FieldKind::Text && flags & FLAG_MULTILINE != 0,
             rect: Rect {
                 left: rect.left,
                 bottom: rect.bottom,
@@ -644,6 +728,38 @@ mod tests {
         assert_eq!(fields[3].options, ["small", "large"]);
         assert_eq!(fields[3].value, None);
         assert!(fields[4].read_only && !fields[0].read_only);
+    }
+
+    #[test]
+    fn widgets_list_each_radio_button_and_clicking_one_selects_it() {
+        let mut doc = form();
+        let widgets = doc.form_widgets().unwrap();
+        let radios: Vec<_> = widgets
+            .iter()
+            .filter(|w| w.kind == FieldKind::Radio)
+            .collect();
+        assert_eq!(radios.len(), 2);
+        assert_eq!(radios[1].export.as_deref(), Some("large"));
+        assert!(radios.iter().all(|w| !w.checked));
+        assert!(
+            radios[0].rect.left != radios[1].rect.left
+                || radios[0].rect.bottom != radios[1].rect.bottom
+        );
+        let agree = widgets.iter().find(|w| w.name == "agree").unwrap();
+        assert!(!agree.checked && agree.rect.width() > 0.0);
+        doc.set_field("size", FieldValue::Choice("large".into()))
+            .unwrap();
+        doc.set_field("agree", FieldValue::Checked(true)).unwrap();
+        assert_eq!(doc.form_widgets_on(1).unwrap().len(), 3);
+        assert!(doc.form_widgets_on(9).unwrap().is_empty());
+        let after = doc.form_widgets().unwrap();
+        let on: Vec<_> = after
+            .iter()
+            .filter(|w| w.kind == FieldKind::Radio && w.checked)
+            .map(|w| w.export.clone().unwrap())
+            .collect();
+        assert_eq!(on, ["large"]);
+        assert!(after.iter().find(|w| w.name == "agree").unwrap().checked);
     }
 
     #[test]

@@ -157,8 +157,8 @@ enum Command {
     },
     /// Send one short prompt to the AI service to check the setup.
     ///
-    /// Reads PUMAPDF_AI_PROVIDER (openai, anthropic, ollama), PUMAPDF_AI_BASE_URL,
-    /// PUMAPDF_AI_MODEL and the key from PUMAPDF_AI_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY.
+    /// Reads PUMAPDF_AI_PROVIDER (openai, anthropic, ollama, kiro), PUMAPDF_AI_BASE_URL,
+    /// PUMAPDF_AI_MODEL and the key from PUMAPDF_AI_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY or KIRO_API_KEY.
     AiTest,
     /// List the printers, marking the default with `*`.
     Printers,

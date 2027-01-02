@@ -201,7 +201,10 @@ impl Ctl {
         let y = y - self.window().get_thumbs_scroll_y();
         let mut top = PAD;
         for i in 0..self.thumbs.row_count() {
-            let h = self.thumbs.row_data(i).map_or(0.0, |t| t.height) + LABEL;
+            let Some(t) = self.thumbs.row_data(i).filter(|t| !t.hidden) else {
+                continue;
+            };
+            let h = t.height + LABEL;
             if y < top + h / 2.0 {
                 return i;
             }
@@ -218,7 +221,9 @@ impl Ctl {
         };
         let mut top = PAD;
         for i in 0..at.min(self.thumbs.row_count()) {
-            top += self.thumbs.row_data(i).map_or(0.0, |t| t.height) + LABEL + PAD;
+            if let Some(t) = self.thumbs.row_data(i).filter(|t| !t.hidden) {
+                top += t.height + LABEL + PAD;
+            }
         }
         // In the gap above the thumbnail, moved with the scrolling.
         let y = (top - PAD / 2.0 + w.get_thumbs_scroll_y()).max(2.0);

@@ -4,7 +4,7 @@ A cross-platform PDF viewer and page editor from Glowing Cat Software, built
 with Rust, [Slint](https://slint.dev) and [PDFium](https://pdfium.googlesource.com/pdfium/)
 (through [pdfium-render](https://github.com/ajrcarey/pdfium-render)).
 
-Version 1.2.0. Each PDF opens in its own window, with page thumbnails, a
+Version 1.3.0. Each PDF opens in its own window, with page thumbnails, a
 contact sheet, zoom and Undo/Redo for every edit.
 
 - **Pages**: insert PDFs and images (PNG, JPEG, TIFF, JPEG 2000, and HEIC on
@@ -13,6 +13,8 @@ contact sheet, zoom and Undo/Redo for every edit.
   extract and split pages; Pages > Reorder Pages by typing an order; merge
   PDFs into a new file with Pages > Merge PDFs; start a new document from
   scratch.
+- **Interact**: a pointing-hand mode that follows links and lets you fill in
+  form fields and click checkboxes and radio buttons, with Undo.
 - **Text**: select with a rectangle or line by line, copy, and find.
 - **OCR**: recognize the text of scanned pages with the system's engine
   (Apple Vision on macOS, Windows OCR, Tesseract on Linux) and add it as an
@@ -27,6 +29,8 @@ contact sheet, zoom and Undo/Redo for every edit.
 - **Output**: print, export pages as PNG, JPEG, TIFF, HEIC or JPEG 2000
   (the last two on macOS), export the document as Markdown, and the optional
   AI tools (clean-up, tables, formulas, OCR of scans).
+- **Open with**: PumaPDF is registered as a PDF app (Finder, Explorer and Linux
+  file managers). PDFs dropped on its icon or on an empty window open.
 - **Protected PDFs**: open with the password; saving keeps it.
 
 The `pumapdf` command-line tool covers the page tools (`merge`, `split`,
@@ -40,9 +44,10 @@ and [PLAN.md](PLAN.md).
 |---|---|
 | `pumapdf-core` | The PDF engine: loads PDFium, renders pages, exports images, edits pages and forms, adds text and images, OCR text layers |
 | `pumapdf-redact` | Redaction with MuPDF and its verification; also image decoding and page reordering through MuPDF |
-| `pumapdf-ai` | The optional AI service clients (OpenAI-compatible and Anthropic) |
+| `pumapdf-ai` | The optional AI service clients (OpenAI-compatible, Anthropic and Kiro CLI) |
 | `pumapdf-cli` | The `pumapdf` command-line tool |
 | `pumapdf-gui` | The Slint desktop app, using [GlowingCatRustKit](https://github.com/richlesh/GlowingCatRustKit) for settings, license, theme, highlight color and the About, Splash, License and Settings dialogs |
+| `pumapdf-launch` | macOS only: the bundle's launcher, which passes files from Finder and the Dock to the GUI |
 
 ## Building
 
@@ -87,7 +92,7 @@ builds Linux x64 and ARM64 (`.deb`, `.rpm`, `.tar.gz`; ARM64 on GitHub's
 `ubuntu-22.04-arm` runner), macOS ARM64 (signed
 and notarized `.dmg`) and Windows x64 and ARM64 (signed Inno Setup
 installer), each with its PDFium library. Run it from the Actions tab with a
-version number such as `1.2.0`, or push a tag such as `1.2.0`. The secrets are the same as
+version number such as `1.3.0`, or push a tag such as `1.3.0`. The secrets are the same as
 CompareCaracal's: `LICENSE_SALT`, the `APPLE_*` signing and notarization
 secrets, and the `AZURE_*` Trusted Signing secrets.
 

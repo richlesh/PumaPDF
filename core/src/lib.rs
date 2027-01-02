@@ -6,6 +6,7 @@
 //! - [`print`] lists printers and prints pages (`lp` on macOS and Linux, GDI
 //!   on Windows).
 //! - [`text`] reads characters, words and lines, selection and search.
+//! - [`links`] lists the links of a page.
 //! - [`markdown`] rebuilds headings, paragraphs, lists, tables and images as Markdown.
 //! - [`tables`] finds ruled and borderless tables on a page.
 //! - [`textbundle`] writes Markdown and its images as a `.textbundle` folder.
@@ -18,6 +19,7 @@ pub mod compare;
 pub mod document;
 pub mod engine;
 pub mod forms;
+pub mod links;
 pub mod markdown;
 pub mod merge;
 pub mod objects;
@@ -32,7 +34,8 @@ pub mod textbundle;
 pub mod view;
 
 pub use document::{Document, ExportFormat};
-pub use forms::{FieldKind, FieldValue, FormField};
+pub use forms::{FieldKind, FieldValue, FormField, FormWidget};
+pub use links::{LinkTarget, PageLink};
 pub use objects::{MovableItem, TextInfo};
 pub use pages::{parse_page_ranges, split_every, PageRangeError};
 pub use stamp::TextStyle;

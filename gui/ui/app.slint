@@ -6,7 +6,7 @@ import { Theme, ClipField, DialogScrim } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { Swatch, HlCell } from "@glowingcat/highlight.slint";
 import { AiEndpointRows } from "@glowingcat/ai.slint";
-import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog, OcrDialog } from "dialogs.slint";
+import { PageRangeDialog, SplitDialog, MessageDialog, UnsavedDialog, AddTextDialog, SignaturesDialog, FormDialog, FieldDialog, FieldRow, MarkdownDialog, PrintDialog, RedactDialog, TextResultDialog, PasswordDialog, GoToPageDialog, OcrDialog } from "dialogs.slint";
 export { FieldRow }
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
@@ -26,6 +26,8 @@ export struct ThumbItem {
     height: length,
     image: image,
     selected: bool,
+    // Left out of the column (a search is on and the page has no match).
+    hidden: bool,
 }
 
 // A rectangle drawn over the pages: 0 text selection, 1 search hit,
@@ -41,7 +43,7 @@ export struct Mark {
 }
 
 // What a drag or click on a page does.
-export enum Tool { select, add-text, signature, redact, ibeam, object, redact-text }
+export enum Tool { select, add-text, signature, redact, ibeam, object, redact-text, interact }
 
 // Which page-range dialog is open.
 export enum RangeOp { none, export-images, remove, extract, reorder }
@@ -301,6 +303,9 @@ export component MainWindow inherits Window {
 
     // ---- Tools, selection, search and redaction ----
     in-out property <Tool> tool: Tool.select;
+    // Interact mode: the pointer is over a link or form control.
+    in-out property <bool> hover-hand;
+    callback page-hover(int, length, length);
     in property <[Mark]> marks;
     in property <bool> has-selection;
     // Pages selected in the thumbnails, and the last of them (one-based).
@@ -346,6 +351,8 @@ export component MainWindow inherits Window {
     callback form-text-edited(int, string);
     callback form-check-toggled(int, bool);
     callback form-choice-picked(int, int);
+    // A form field clicked in Interact mode: type its text or pick a choice.
+    callback field-ok();
     callback show-signatures();
     callback signature-import();
     callback signature-delete(int);
@@ -447,6 +454,14 @@ export component MainWindow inherits Window {
     in property <[FieldRow]> form-fields;
     in-out property <bool> form-flatten;
     in-out property <string> form-error;
+    in-out property <bool> show-field-dialog;
+    in property <string> field-title;
+    in property <bool> field-choice;
+    in property <bool> field-multiline;
+    in property <[string]> field-options;
+    in-out property <string> field-text;
+    in-out property <int> field-selected;
+    in-out property <string> field-error;
     in-out property <bool> show-markdown-dialog;
     in-out property <string> md-pages;
     in-out property <bool> md-images: true;
@@ -499,7 +514,7 @@ export component MainWindow inherits Window {
     in property <string> ai-status;
     in property <bool> ai-status-is-error;
     callback ai-lookup();
-    // The Service dropdown changed (0 OpenAI-compatible, 1 Anthropic).
+    // The Service dropdown changed (0 OpenAI-compatible, 1 Anthropic, 2 Kiro CLI).
     callback ai-service-changed(int);
     callback range-ok();
     callback split-ok();
@@ -534,7 +549,7 @@ export component MainWindow inherits Window {
     property <bool> modal: root.show-about || root.show-splash || root.show-license
         || root.show-settings || root.show-unsaved || root.show-message
         || root.range-op != RangeOp.none || root.split-open
-        || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog
+        || root.show-add-text || root.show-signatures-dialog || root.show-form-dialog || root.show-field-dialog
         || root.show-markdown-dialog || root.show-print-dialog || root.show-redact-dialog || root.show-result || root.show-password || root.show-go-to-page || root.show-contact-sheet || root.show-ocr-dialog;
     out property <bool> dialog-open: root.modal;
 
@@ -591,7 +606,8 @@ export component MainWindow inherits Window {
         }
         Menu {
             title: "Tools";
-            // In toolbar order, Ctrl/Cmd+1 to 7.
+            // In toolbar order, Ctrl/Cmd+1 to 7; Interact, first in the toolbar, is 8.
+            MenuItem { title: "Interact: Links and Forms"; enabled: root.doc-loaded; shortcut: @keys(Control + "8"); activated => { root.tool-changed(Tool.interact); } }
             MenuItem { title: "Select Object"; enabled: root.doc-loaded; shortcut: @keys(Control + "1"); activated => { root.tool-changed(Tool.object); } }
             MenuItem { title: "Select Text"; enabled: root.doc-loaded; shortcut: @keys(Control + "2"); activated => { root.tool-changed(Tool.select); } }
             MenuItem { title: "Select Text Along Lines"; enabled: root.doc-loaded; shortcut: @keys(Control + "3"); activated => { root.tool-changed(Tool.ibeam); } }
@@ -716,6 +732,7 @@ export component MainWindow inherits Window {
                     ToolButton { icon: @image-url("icons/rotate-ccw.svg"); label: "Rotate Left"; tip: "Rotate the selected pages counter-clockwise (" + root.mod-key + "L)"; enabled: root.doc-loaded && root.selected-pages > 0; clicked => { root.rotate-pages(-1); } }
                     ToolButton { icon: @image-url("icons/rotate-cw.svg"); label: "Rotate Right"; tip: "Rotate the selected pages clockwise (" + root.mod-key + "R)"; enabled: root.doc-loaded && root.selected-pages > 0; clicked => { root.rotate-pages(1); } }
                     Rectangle { width: 8px; }
+                    ToolButton { icon: @image-url("icons/interact.svg"); label: "Interact"; toggle: true; tip: "Interact: follow links and fill in forms (" + root.mod-key + "8)"; checked: root.tool == Tool.interact; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.interact); } }
                     ToolButton { icon: @image-url("icons/object.svg"); label: "Select Object"; toggle: true; tip: "Select Object: move, edit, cut and paste added text and signatures (" + root.mod-key + "1)"; checked: root.tool == Tool.object; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.object); } }
                     ToolButton { icon: @image-url("icons/select.svg"); label: "Select Text Rectangle"; toggle: true; tip: "Select text with a rectangle (" + root.mod-key + "2)"; checked: root.tool == Tool.select; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.select); } }
                     ToolButton { icon: @image-url("icons/ibeam.svg"); label: "Select Text Along Lines"; toggle: true; tip: "Select text line by line (" + root.mod-key + "3)"; checked: root.tool == Tool.ibeam; enabled: root.doc-loaded; clicked => { root.tool-changed(Tool.ibeam); } }
@@ -786,59 +803,65 @@ export component MainWindow inherits Window {
                         content-y <=> root.thumbs-scroll-y;
                         VerticalLayout {
                             padding: 10px;
-                            spacing: 10px;
+                            spacing: 0px;
                             alignment: start;
                             for t[i] in root.thumbs: Rectangle {
-                                height: t.height + 26px;
-                                border-radius: 6px;
-                                background: t.selected ? Theme.highlight : (i + 1 == root.current-page ? Theme.hover-row : transparent);
+                                height: t.hidden ? 0px : t.height + 36px;
+                                visible: !t.hidden;
                                 Rectangle {
-                                    y: 4px;
-                                    width: t.width;
-                                    height: t.height;
-                                    background: white;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    Image { source: t.image; width: parent.width; height: parent.height; image-fit: fill; }
-                                }
-                                Text {
-                                    y: t.height + 6px;
-                                    text: i + 1;
-                                    color: t.selected ? Theme.highlight-text : Theme.muted-text;
-                                    horizontal-alignment: center;
+                                    y: 0px;
                                     width: parent.width;
-                                }
-                                TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: "Page " + (i + 1);
-                                    accessible-action-default => { root.thumb-clicked(i, false, false); }
-                                    // A plain press on a selected page keeps the selection, so
-                                    // several pages can be dragged; a click without a drag
-                                    // then selects just this page.
-                                    property <bool> defer;
-                                    pointer-event(e) => {
-                                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                            root.thumb-dragging = false;
-                                            self.defer = t.selected && !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift);
-                                            if !self.defer {
-                                                root.thumb-clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
-                                            }
-                                            keys.focus();
-                                        }
-                                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                                            if root.thumb-dragging {
-                                                root.thumb-dragging = false;
-                                                root.thumb-drop();
-                                            } else if self.defer {
-                                                root.thumb-clicked(i, false, false);
-                                            }
-                                            self.defer = false;
-                                        }
+                                    height: t.height + 26px;
+                                    border-radius: 6px;
+                                    background: t.selected ? Theme.highlight : (i + 1 == root.current-page ? Theme.hover-row : transparent);
+                                    Rectangle {
+                                        y: 4px;
+                                        width: t.width;
+                                        height: t.height;
+                                        background: white;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        Image { source: t.image; width: parent.width; height: parent.height; image-fit: fill; }
                                     }
-                                    moved => {
-                                        if self.pressed && (root.thumb-dragging || abs(self.mouse-y - self.pressed-y) > 6px) {
-                                            root.thumb-dragging = true;
-                                            root.thumb-drag(self.absolute-position.y + self.mouse-y);
+                                    Text {
+                                        y: t.height + 6px;
+                                        text: i + 1;
+                                        color: t.selected ? Theme.highlight-text : Theme.muted-text;
+                                        horizontal-alignment: center;
+                                        width: parent.width;
+                                    }
+                                    TouchArea {
+                                        accessible-role: button;
+                                        accessible-label: "Page " + (i + 1);
+                                        accessible-action-default => { root.thumb-clicked(i, false, false); }
+                                        // A plain press on a selected page keeps the selection, so
+                                        // several pages can be dragged; a click without a drag
+                                        // then selects just this page.
+                                        property <bool> defer;
+                                        pointer-event(e) => {
+                                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                                root.thumb-dragging = false;
+                                                self.defer = t.selected && !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift);
+                                                if !self.defer {
+                                                    root.thumb-clicked(i, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                                }
+                                                keys.focus();
+                                            }
+                                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                                if root.thumb-dragging {
+                                                    root.thumb-dragging = false;
+                                                    root.thumb-drop();
+                                                } else if self.defer {
+                                                    root.thumb-clicked(i, false, false);
+                                                }
+                                                self.defer = false;
+                                            }
+                                        }
+                                        moved => {
+                                            if self.pressed && (root.thumb-dragging || abs(self.mouse-y - self.pressed-y) > 6px) {
+                                                root.thumb-dragging = true;
+                                                root.thumb-drag(self.absolute-position.y + self.mouse-y);
+                                            }
                                         }
                                     }
                                 }
@@ -880,12 +903,16 @@ export component MainWindow inherits Window {
                             Image { source: p.image; width: parent.width; height: parent.height; image-fit: fill; }
                             ta := TouchArea {
                                 double-clicked => { if root.tool == Tool.object { root.object-double-click(); } }
-                                mouse-cursor: root.tool == Tool.ibeam || root.tool == Tool.redact-text ? MouseCursor.text : root.tool == Tool.object ? MouseCursor.default : MouseCursor.crosshair;
+                                mouse-cursor: root.tool == Tool.ibeam || root.tool == Tool.redact-text ? MouseCursor.text : root.tool == Tool.interact ? (root.hover-hand ? MouseCursor.pointer : MouseCursor.default) : root.tool == Tool.object ? MouseCursor.default : MouseCursor.crosshair;
+                                changed has-hover => { if !self.has-hover { root.hover-hand = false; } }
                                 pointer-event(e) => {
                                     if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                                         root.drag-page = pi;
                                         keys.focus();
                                         if root.tool == Tool.object { root.object-press(pi, self.mouse-x, self.mouse-y); }
+                                    }
+                                    if e.kind == PointerEventKind.move && root.tool == Tool.interact && !self.pressed {
+                                        root.page-hover(pi, self.mouse-x, self.mouse-y);
                                     }
                                     if e.kind == PointerEventKind.move && self.pressed && root.drag-page == pi && (root.tool == Tool.ibeam || root.tool == Tool.redact-text) {
                                         root.page-drag-live(pi, self.pressed-x, self.pressed-y, self.mouse-x, self.mouse-y);
@@ -907,7 +934,7 @@ export component MainWindow inherits Window {
                                 border-color: Theme.highlight;
                                 background: Theme.highlight.with-alpha(0.2);
                             }
-                            if ta.pressed && root.drag-page == pi && root.tool != Tool.add-text && root.tool != Tool.object && root.tool != Tool.ibeam && root.tool != Tool.redact-text: Rectangle {
+                            if ta.pressed && root.drag-page == pi && root.tool != Tool.add-text && root.tool != Tool.object && root.tool != Tool.interact && root.tool != Tool.ibeam && root.tool != Tool.redact-text: Rectangle {
                                 x: min(ta.pressed-x, ta.mouse-x);
                                 y: min(ta.pressed-y, ta.mouse-y);
                                 width: abs(ta.mouse-x - ta.pressed-x);
@@ -1022,6 +1049,19 @@ export component MainWindow inherits Window {
         edit-serial: root.edit-serial;
         ok => { root.add-text-ok(); }
         cancel => { root.show-add-text = false; keys.focus(); }
+    }
+    if root.show-field-dialog: FieldDialog {
+        title: root.field-title;
+        choice: root.field-choice;
+        multiline: root.field-multiline;
+        options: root.field-options;
+        text <=> root.field-text;
+        selected <=> root.field-selected;
+        error: root.field-error;
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        ok => { root.field-ok(); }
+        cancel => { root.show-field-dialog = false; keys.focus(); }
     }
     if root.show-signatures-dialog: SignaturesDialog {
         names: root.signature-names;
@@ -1182,12 +1222,17 @@ export component MainWindow inherits Window {
             Text { text: "Service"; color: Theme.text; vertical-alignment: center; min-width: 76px; }
             ComboBox {
                 horizontal-stretch: 1;
-                model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic"];
+                model: ["OpenAI-compatible (OpenAI, Ollama, …)", "Anthropic", "Kiro CLI"];
                 current-index <=> root.ai-provider;
                 // Anthropic fills in its address; a blank endpoint means the
                 // service's own.
                 selected(v) => { root.ai-service-changed(self.current-index); }
             }
+        }
+        if root.ai-provider == 2 : Text {
+            text: "Kiro CLI runs on this computer. Endpoint is the path to kiro-cli; leave it blank to find it. Leave API Key blank to use your Kiro CLI login.";
+            color: Theme.muted-text;
+            wrap: word-wrap;
         }
         AiEndpointRows {
             endpoint <=> root.ai-base-url;
@@ -1198,8 +1243,8 @@ export component MainWindow inherits Window {
             loading: root.ai-loading;
             status: root.ai-status;
             status-is-error: root.ai-status-is-error;
-            endpoint-placeholder: root.ai-provider == 1 ? "default: https://api.anthropic.com/v1" : "default: https://api.openai.com/v1";
-            key-placeholder: "empty: from the environment (none for Ollama)";
+            endpoint-placeholder: root.ai-provider == 2 ? "default: find kiro-cli automatically" : root.ai-provider == 1 ? "default: https://api.anthropic.com/v1" : "default: https://api.openai.com/v1";
+            key-placeholder: root.ai-provider == 2 ? "empty: Kiro CLI login or KIRO_API_KEY" : "empty: from the environment (none for Ollama)";
             model-placeholder: "default for the service";
             lookup-when-empty: true;
             edit-op: root.edit-op;
